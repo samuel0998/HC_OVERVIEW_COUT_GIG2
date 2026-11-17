@@ -34,7 +34,7 @@ class AgenciaTest(unittest.TestCase):
         LCAtual.__table__.create(db.engine)
         self.client = app.test_client()
         self.user = patch("routes.hc.current_user", SimpleNamespace(
-            is_authenticated=True, login="tester", nome="Testador", can_edit=True,
+            is_authenticated=True, login="tester", nome="Testador", can_edit=True, can_edit_dados_cadastrais=True,
         ))
         self.user.start()
         self.addCleanup(self.user.stop)
@@ -124,7 +124,7 @@ class AgenciaTest(unittest.TestCase):
         self.assertEqual(intacto.agencia, "Original")
 
     def test_import_agencias_exige_permissao(self):
-        with patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="x", nome="X", can_edit=False)):
+        with patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="x", nome="X", can_edit=False, can_edit_dados_cadastrais=False)):
             response = self.client.post("/api/hc/import-agencias", data={}, content_type="multipart/form-data")
         self.assertEqual(response.status_code, 403)
 
@@ -166,7 +166,7 @@ class AgenciaHistoricoTest(unittest.TestCase):
         HCGig2.__table__.create(db.engine)
         RegistroAtividade.__table__.create(db.engine)
         self.client = app.test_client()
-        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="t", nome="T", can_edit=True))
+        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="t", nome="T", can_edit=True, can_edit_dados_cadastrais=True))
         user.start()
         self.addCleanup(user.stop)
 

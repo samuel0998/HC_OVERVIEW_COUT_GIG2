@@ -36,7 +36,7 @@ class DesarquivamentoProgramadoTest(unittest.TestCase):
         HCTurnoConfig.__table__.create(db.engine)
         self.client = app.test_client()
         self.planning = SimpleNamespace(
-            is_authenticated=True, login="planner1", nome="Planner", can_edit=True,
+            is_authenticated=True, login="planner1", nome="Planner", can_edit=True, can_edit_dados_cadastrais=True,
             is_admin=True, is_hard_expert=True,
         )
         self.user = patch("routes.hc.current_user", self.planning)
@@ -93,7 +93,7 @@ class DesarquivamentoProgramadoTest(unittest.TestCase):
 
     def test_exige_hard_expert(self):
         with patch("routes.hc.current_user", SimpleNamespace(
-            is_authenticated=True, login="x", nome="X", can_edit=True, is_admin=False, is_hard_expert=False,
+            is_authenticated=True, login="x", nome="X", can_edit=True, can_edit_dados_cadastrais=True, is_admin=False, is_hard_expert=False,
         )):
             ticket = self._criar_ticket_arquivado(premise_id=7003)
             futuro = (datetime.now(SP) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")

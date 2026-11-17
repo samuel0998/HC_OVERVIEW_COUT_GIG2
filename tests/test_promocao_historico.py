@@ -33,6 +33,7 @@ class PromocaoHistoricoTest(unittest.TestCase):
         self.client = app.test_client()
         user = patch("routes.hc.current_user", SimpleNamespace(
             is_authenticated=True, login="tester", nome="Testador",
+            can_edit=True, can_edit_dados_cadastrais=True,
         ))
         user.start()
         self.addCleanup(user.stop)

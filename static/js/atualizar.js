@@ -277,6 +277,13 @@ window.abrirEdicao = function (id) {
   formEditar.agencia.value        = item.agencia || "";
   formEditar.status.value         = item.status;
 
+  // LC5: só o status é editável (o backend também ignora os demais campos).
+  if (formEditar.dataset.soStatus === "true") {
+    ["nome_completo", "login", "cargo", "area", "turno", "agencia"].forEach(n => {
+      if (formEditar[n]) formEditar[n].disabled = true;
+    });
+  }
+
   // Reset checkboxes
   document.getElementById("semDataInicio").checked = false;
   document.getElementById("semDataFim").checked    = false;
@@ -511,7 +518,7 @@ btnExportar.addEventListener("click", () => {
 btnExportarLC.addEventListener("click", () => { window.location.href = "/api/lc/export"; });
 
 // ── Importar CSV ──────────────────────────────────────────────────
-arquivoImport.addEventListener("change", async () => {
+arquivoImport?.addEventListener("change", async () => {
   const file = arquivoImport.files[0];
   if (!file) return;
   const formData = new FormData();
@@ -549,7 +556,7 @@ arquivoImport.addEventListener("change", async () => {
 });
 
 // ── Importar Agências (planilha: coluna A = login, coluna B = agência) ────
-arquivoImportAgencias.addEventListener("change", async () => {
+arquivoImportAgencias?.addEventListener("change", async () => {
   const file = arquivoImportAgencias.files[0];
   if (!file) return;
   const formData = new FormData();

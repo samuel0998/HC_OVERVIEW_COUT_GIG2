@@ -30,7 +30,7 @@ class CadastroMassaTest(unittest.TestCase):
         RegistroAtividade.__table__.create(db.engine)
         self.client = app.test_client()
         user = patch("routes.hc.current_user", SimpleNamespace(
-            is_authenticated=True, login="tester", nome="Testador", can_add_colaborador=True, can_edit=True,
+            is_authenticated=True, login="tester", nome="Testador", can_add_colaborador=True, can_edit=True, can_edit_dados_cadastrais=True,
         ))
         user.start()
         self.addCleanup(user.stop)

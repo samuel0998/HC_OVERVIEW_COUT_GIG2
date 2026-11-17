@@ -8,7 +8,8 @@ from models import db
 #                      pra não herdar LIST/Pendências/Novo HC via _nivel_gte.
 #   LC1              → Dashboard/LC only
 #   LC3              → + Novo HC, LIST, Pendências
-#   LC5              → tudo, exceto Histórico e Excluir colaborador
+#   LC5              → tudo, exceto Histórico e Excluir colaborador; na LIST
+#                      só edita o STATUS (sem nome/login/cargo/área/turno/agência)
 #   LC-RH-ANALYTICS  → como LC5, mas SEM cadastrar (Novo HC) e SEM excluir
 #   EXPERT           → acesso total (Histórico, Excluir, Usuários)
 #   LC-HARD-EXPERT   → EXPERT + gestão de tickets de premissa (arquivar/cancelar).
@@ -17,6 +18,9 @@ NIVELS_HC = ["LC-LEARNING", "LC1", "LC3", "LC5", "LC-RH-ANALYTICS", "EXPERT", "L
 NIVEIS_EXPERT = ("EXPERT", "LC-HARD-EXPERT")
 LOGIN_CONCEDE_HARD_EXPERT = "sxmoraes"
 NIVEL_LEARNING = "LC-LEARNING"
+# Níveis que, na edição de colaborador, só podem trocar o STATUS (não mexem em
+# nome, login, cargo, área, turno nem agência, nem importam planilha da base).
+NIVEIS_SO_STATUS = ("LC5",)
 
 
 def _nivel_gte(nivel_usuario, nivel_minimo):
@@ -116,6 +120,12 @@ class Operadores(db.Model, UserMixin):
     def can_edit(self):
         """LC3+ can access Atualizar (LIST) e Pendências."""
         return bool(self.permission_hcview) and _nivel_gte(self.nivel, "LC3")
+
+    @property
+    def can_edit_dados_cadastrais(self):
+        """Editar nome/login/cargo/área/turno/agência e importar a base.
+        LC5 (NIVEIS_SO_STATUS) só altera o status."""
+        return self.can_edit and self.nivel not in NIVEIS_SO_STATUS
 
     @property
     def can_add_colaborador(self):

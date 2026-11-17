@@ -34,6 +34,7 @@
     </div>
     <div class="toolbar" style="margin-top:0;margin-bottom:12px">
         <button id="btnExportar" class="btn primary">Exportar Excel</button>
+        {% if current_user.can_edit_dados_cadastrais %}
         <label class="btn file-btn">
             Importar CSV/Excel
             <input id="arquivoImport" type="file" accept=".csv,.xlsx,.xls">
@@ -42,6 +43,7 @@
             Importar Agências
             <input id="arquivoImportAgencias" type="file" accept=".csv,.xlsx,.xls">
         </label>
+        {% endif %}
         <button id="btnExportarLC" class="btn">Exportar LC Excel</button>
         <label class="btn file-btn">
             Importar base de LC
@@ -90,7 +92,10 @@
 <div id="modalEdicao" class="modal hidden">
     <div class="modal-content card" style="max-width:620px;width:92vw">
         <h2 id="modalTitulo">Editar Colaborador</h2>
-        <form id="formEditar">
+        <form id="formEditar" data-so-status="{{ 'false' if current_user.can_edit_dados_cadastrais else 'true' }}">
+            {% if not current_user.can_edit_dados_cadastrais %}
+            <p class="op-info" style="margin:0 0 10px;color:#b45309;">🔒 Seu nível (LC5) permite alterar apenas o <strong>status</strong>. Nome, login, cargo, área, turno e agência ficam bloqueados.</p>
+            {% endif %}
             <input type="hidden" name="id">
 
             <div class="form-grid">
@@ -220,5 +225,5 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='js/atualizar.js') }}?v=cola-comentario-lc-horas1"></script>
+<script src="{{ url_for('static', filename='js/atualizar.js') }}?v=lc5-so-status1"></script>
 {% endblock %}

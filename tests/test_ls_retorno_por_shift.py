@@ -87,7 +87,7 @@ class LSRetornoIntegradoTest(unittest.TestCase):
         ensure_default_turno_config()
         db.session.commit()
         self.client = app.test_client()
-        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="t", nome="T"))
+        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, login="t", nome="T", can_edit=True, can_edit_dados_cadastrais=True))
         user.start()
         self.addCleanup(user.stop)
         history = patch("routes.hc._registrar")

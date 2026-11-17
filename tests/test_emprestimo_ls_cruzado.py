@@ -54,7 +54,7 @@ class EmprestimoLSCruzadoTest(unittest.TestCase):
         self.addCleanup(migrar.stop)
 
         user = patch("routes.hc.current_user", SimpleNamespace(
-            can_edit=True, is_authenticated=True, login="tester", nome="Testador",
+            can_edit=True, can_edit_dados_cadastrais=True, is_authenticated=True, login="tester", nome="Testador",
         ))
         user.start()
         self.addCleanup(user.stop)

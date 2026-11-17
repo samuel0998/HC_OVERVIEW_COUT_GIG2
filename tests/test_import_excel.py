@@ -30,7 +30,7 @@ class ImportarExcelTest(unittest.TestCase):
         self.addCleanup(db.session.remove)
         HCGig2.__table__.create(db.engine)
         self.client = app.test_client()
-        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True))
+        user = patch("routes.hc.current_user", SimpleNamespace(is_authenticated=True, can_edit=True, can_edit_dados_cadastrais=True))
         user.start()
         self.addCleanup(user.stop)
 

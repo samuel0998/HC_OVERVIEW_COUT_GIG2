@@ -31,7 +31,7 @@ class TicketLSSemEndDateTest(unittest.TestCase):
         RegistroAtividade.__table__.create(db.engine)
         self.client = app.test_client()
         self.user = patch("routes.hc.current_user", SimpleNamespace(
-            is_authenticated=True, login="shiftlead1", nome="Shift Lead", can_edit=True, is_admin=False,
+            is_authenticated=True, login="shiftlead1", nome="Shift Lead", can_edit=True, can_edit_dados_cadastrais=True, is_admin=False,
         ))
         self.user.start()
         self.addCleanup(self.user.stop)

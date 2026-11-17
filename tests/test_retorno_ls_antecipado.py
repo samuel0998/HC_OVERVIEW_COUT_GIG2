@@ -30,7 +30,7 @@ class RetornoLSAntecipadoTest(unittest.TestCase):
         HCGig2.__table__.create(db.engine)
         self.client = app.test_client()
         user = patch("routes.hc.current_user", SimpleNamespace(
-            can_edit=True, is_authenticated=True, login="tester", nome="Testador",
+            can_edit=True, can_edit_dados_cadastrais=True, is_authenticated=True, login="tester", nome="Testador",
         ))
         user.start()
         self.addCleanup(user.stop)

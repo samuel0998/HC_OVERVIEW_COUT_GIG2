@@ -2008,8 +2008,21 @@ def cadastro_massa():
 @hc_bp.route("/api/hc/<int:item_id>", methods=["PUT"])
 @login_required
 def atualizar_colaborador(item_id):
+    if not current_user.can_edit:
+        return jsonify({"erro": "Sem permissão para editar colaborador."}), 403
     colaborador = HCGig2.query.get_or_404(item_id)
     data = request.get_json() or {}
+
+    if not current_user.can_edit_dados_cadastrais:
+        # LC5: só o status (e os dados do próprio status - LS, licença,
+        # desligamento) pode mudar. Ignora o que vier nos campos cadastrais e
+        # mantém o valor atual. area/turno são reaproveitados abaixo como
+        # "valor novo", então recebem o atual em vez de serem removidos;
+        # cargo sai do payload pra não reavaliar o rótulo PIT Trainee.
+        for campo in ("nome_completo", "login", "cargo", "agencia"):
+            data.pop(campo, None)
+        data["area"] = colaborador.area or ""
+        data["turno"] = colaborador.turno or ""
 
     dados_ant = json.dumps({
         "nome_completo": colaborador.nome_completo,
@@ -3470,6 +3483,8 @@ def pedir_data_desligamento(item_id):
 @hc_bp.route("/api/hc/import-csv", methods=["POST"])
 @login_required
 def importar_csv():
+    if not current_user.can_edit_dados_cadastrais:
+        return jsonify({"erro": "Sem permissão para importar a base."}), 403
     arquivo = request.files.get("arquivo")
     if not arquivo:
         return jsonify({"erro": "Envie um arquivo CSV ou Excel (.xlsx)."}), 400
@@ -3611,7 +3626,7 @@ def importar_agencias():
     Agência (coluna B) - atualiza só o campo agencia de quem já existe no
     LIST, casando por login. Diferente do "Importar CSV/Excel" (que renova a
     base inteira), este é aditivo: quem não está na planilha não é tocado."""
-    if not current_user.can_edit:
+    if not current_user.can_edit_dados_cadastrais:
         return jsonify({"erro": "Sem permissão para importar agências."}), 403
 
     arquivo = request.files.get("arquivo")

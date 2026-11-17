@@ -25,7 +25,7 @@ class PITTraineeCargoTest(unittest.TestCase):
         self.addCleanup(db.session.remove)
         HCGig2.__table__.create(db.engine)
         self.client = app.test_client()
-        user = patch("routes.hc.current_user", SimpleNamespace(can_add_colaborador=True))
+        user = patch("routes.hc.current_user", SimpleNamespace(can_add_colaborador=True, can_edit=True, can_edit_dados_cadastrais=True))
         user.start()
         self.addCleanup(user.stop)
         history = patch("routes.hc._registrar")
