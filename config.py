@@ -114,3 +114,11 @@ class Config:
     }
     DEFAULT_FC = os.getenv("DEFAULT_FC", "GIG2")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    LEARNING_PORTAL_HOSTS = tuple(
+        host.strip().lower()
+        for host in os.getenv(
+            "LEARNING_PORTAL_HOSTS",
+            os.getenv("LEARNING_PORTAL_HOST", "learningportal.software.hcoverviewcout.online"),
+        ).split(",")
+        if host.strip()
+    )

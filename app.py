@@ -10,6 +10,7 @@ from models import db
 from routes.auth import auth_bp
 from routes.central import central_bp
 from routes.hc import hc_bp
+from routes.learning import is_learning_portal_host, learning_bp
 
 
 def _get_last_tuesday():
@@ -238,6 +239,10 @@ def _create_operational_tables_for_fc(fc):
     ]
     db.metadatas[None].create_all(bind=engine, tables=tabelas)
     print(f"[MIGRATION:{fc}] Tabelas operacionais verificadas.")
+    # Learning Portal: confirma no log do Railway que as tabelas lp_* existem nesta FC.
+    from sqlalchemy import inspect as sa_inspect
+    lp_tabelas = sorted(t for t in sa_inspect(engine).get_table_names() if t.startswith("lp_"))
+    print(f"[MIGRATION:{fc}] Learning Portal: {len(lp_tabelas)}/7 tabelas ({', '.join(lp_tabelas) or 'nenhuma'}).")
 
 
 def _migrate_portal_ticket_claims_for_fc(fc):
@@ -497,6 +502,13 @@ def create_app():
                 return jsonify({"erro": "Acesso bloqueado pelo administrador."}), 403
             return redirect(url_for("auth.login"))
 
+    @app.before_request
+    def _rotear_subdominio_learning():
+        if is_learning_portal_host() and request.path == "/":
+            if current_user.is_authenticated:
+                return redirect(url_for("learning.onboarding_page"))
+            return redirect(url_for("auth.login", next=url_for("learning.onboarding_page")))
+
     @app.context_processor
     def inject_fc_context():
         from models import get_current_fc
@@ -521,12 +533,17 @@ def create_app():
         from models.central_auth import (  # noqa: F401
             Aplicacao, ChaveAplicacao, AcessoAplicacao, AuditoriaCentral, ChaveFisicaUsuario,
         )
+        from models.learning import (  # noqa: F401
+            LPTreinamento, LPRequisitoProcesso, LPConclusao, LPSessao,
+            LPParticipante, LPRampupPlano, LPTicketAcompanhamento,
+        )
 
         _bootstrap_databases(app)
 
     app.register_blueprint(hc_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(central_bp)
+    app.register_blueprint(learning_bp)
     return app
 
 

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Learning Portal{% endblock %} · Learning Portal</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Crect width='22' height='22' rx='5' fill='%23141414'/%3E%3Cpath d='M5 16 L9 12 L12 14 L17 6' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/learning.css') }}">
+</head>
+<body>
+<header class="lp-bar" id="lpBar">
+    <div class="lp-bar-inner">
+        <a class="lp-brand" href="{{ url_for('learning.onboarding_page') }}" aria-label="Learning Portal, inicio">
+            {# marca: a curva de aprendizado subindo em degraus (LC1 -> LC5) #}
+            <svg class="lp-mark" viewBox="0 0 22 22" aria-hidden="true"><rect width="22" height="22" rx="5" fill="#141414"/><path d="M5 16 L9 12 L12 14 L17 6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="6" r="1.8" fill="#1d5fbf" stroke="#fff" stroke-width="1"/></svg>
+            Learning Portal
+        </a>
+        <nav class="lp-nav" aria-label="Modulos">
+            <a href="{{ url_for('learning.onboarding_page') }}" {% if active_tab == 'onboarding' %}aria-current="page"{% endif %}>Onboarding</a>
+            <a href="{{ url_for('learning.training_page') }}" {% if active_tab == 'training' %}aria-current="page"{% endif %}>Treinamentos</a>
+            <a href="{{ url_for('learning.rampup_page') }}" {% if active_tab == 'rampup' %}aria-current="page"{% endif %}>LC Ramp up</a>
+            <a href="{{ url_for('learning.tickets_page') }}" {% if active_tab == 'tickets' %}aria-current="page"{% endif %}>Tickets
+                {% if tickets_pendentes_count %}<span class="lp-count" title="{{ tickets_pendentes_count }} tickets aguardando o Learning">{{ tickets_pendentes_count }}</span>{% endif %}
+            </a>
+            <a href="{{ url_for('learning.creation_page') }}" {% if active_tab == 'creation' %}aria-current="page"{% endif %}>Learning Creation</a>
+        </nav>
+        <div class="lp-right">
+            <form method="POST" action="{{ url_for('learning.trocar_fc') }}">
+                <label class="sr" for="fcSel" hidden>Site</label>
+                <select id="fcSel" name="fc" aria-label="Site (FC)" onchange="this.form.submit()">
+                    {% for key, item in fc_options.items() %}
+                    <option value="{{ key }}" {% if key == active_fc %}selected{% endif %}>{{ item.label }}</option>
+                    {% endfor %}
+                </select>
+            </form>
+            <span class="lp-user">{{ current_user.login }}</span>
+            {% if not is_portal_subdomain %}<a href="{{ url_for('hc.home') }}">HC Overview</a>{% endif %}
+            <a href="{{ url_for('auth.logout') }}">Sair</a>
+        </div>
+        <button class="btn ghost icon-btn lp-menu-btn" type="button" aria-label="Abrir menu" aria-expanded="false" id="lpMenuBtn">
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+    </div>
+</header>
+
+<main class="lp-canvas">
+    {% block content %}{% endblock %}
+</main>
+
+<div class="toast" id="lpToast" role="status" aria-live="polite"></div>
+
+<script>
+    window.LP = Object.assign(window.LP || {}, {
+        canEdit: {{ 'true' if can_edit_learning else 'false' }},
+        api: "{{ url_for('learning.index') }}api",
+        pages: {
+            onboarding: "{{ url_for('learning.onboarding_page') }}",
+            training: "{{ url_for('learning.training_page') }}",
+            rampup: "{{ url_for('learning.rampup_page') }}",
+            tickets: "{{ url_for('learning.tickets_page') }}",
+            creation: "{{ url_for('learning.creation_page') }}"
+        }
+    });
+</script>
+<script src="{{ url_for('static', filename='js/learning/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/learning/common.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

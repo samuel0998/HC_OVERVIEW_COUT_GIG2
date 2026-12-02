@@ -134,8 +134,21 @@ def _criar_operador_do_hc(login):
 
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
+    from routes.learning import is_learning_portal_host
+
+    next_arg = (request.args.get("next") or request.form.get("next") or "").strip()
+    # So aceita caminho interno: "//evil.com" ou "https://..." viraria open redirect.
+    if not next_arg.startswith("/") or next_arg.startswith("//") or "\\" in next_arg:
+        next_arg = ""
+    is_learning_ctx = (
+        is_learning_portal_host()
+        or (request.args.get("portal") or "").strip().lower() == "learning"
+        or next_arg.startswith("/learning")
+    )
+    destino_padrao = url_for("learning.onboarding_page") if is_learning_ctx else url_for("hc.home")
+
     if current_user.is_authenticated:
-        return redirect(url_for("hc.home"))
+        return redirect(next_arg or destino_padrao)
 
     erro = None
     selected_fc = session.get("fc") or current_app.config.get("DEFAULT_FC", "GIG2")
@@ -170,7 +183,7 @@ def login():
             if not operador:
                 erro = "Login nao encontrado no sistema."
             elif not operador.permission_hcview:
-                erro = "Voce nao tem permissao para acessar o HC Overview."
+                erro = "Voce nao tem permissao para acessar o sistema."
             else:
                 erro = _inicializar_fc_sob_demanda(selected_fc)
                 if not erro:
@@ -179,14 +192,15 @@ def login():
                         db.session.commit()
                     session.permanent = True
                     login_user(operador, remember=True)
-                    next_page = request.args.get("next")
-                    return redirect(next_page or url_for("hc.home"))
+                    return redirect(next_arg or destino_padrao)
 
+    template_name = "learning/login.html" if is_learning_ctx else "login.html"
     return render_template(
-        "login.html",
+        template_name,
         erro=erro,
         fc_options=current_app.config["FC_DATABASES"],
         selected_fc=selected_fc,
+        next_page=next_arg,
     )
 
 

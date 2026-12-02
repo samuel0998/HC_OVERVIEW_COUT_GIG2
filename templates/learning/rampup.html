@@ -1,0 +1,103 @@
+{% extends "learning/base.html" %}
+{% block title %}LC Ramp up{% endblock %}
+{% block content %}
+<div class="title-row">
+    <div>
+        <h1>LC Ramp up</h1>
+        <p class="finding" id="finding">Carregando curvas de aprendizado…</p>
+    </div>
+    <div class="actions">
+        {% if can_edit_learning %}<button class="btn primary" type="button" id="btnNovo">Novo plano de ramp up</button>{% endif %}
+    </div>
+</div>
+
+<div class="stack">
+    <section class="kpis" aria-label="Resumo">
+        <div class="kpi"><div class="kpi-label">Curvas mapeadas</div><div class="kpi-value" id="kCurvas">—</div></div>
+        <div class="kpi"><div class="kpi-label">Em LC1 a LC3</div><div class="kpi-value" id="kIniciais">—</div></div>
+        <div class="kpi"><div class="kpi-label">Planos ativos</div><div class="kpi-value" id="kAtivos">—</div></div>
+        <div class="kpi"><div class="kpi-label">Planos atrasados</div><div class="kpi-value" id="kAtraso">—</div></div>
+    </section>
+
+    <div class="toolbar" style="margin:0">
+        <input class="input search" id="fQ" placeholder="Buscar AA, login ou processo" aria-label="Buscar">
+        <select class="input" id="fProc" aria-label="Processo"><option value="">Todos os processos</option></select>
+        <select class="input" id="fNivel" aria-label="Nível de LC"><option value="">Todos os níveis</option>{% for n in lc_niveis %}<option>{{ n }}</option>{% endfor %}</select>
+        <select class="input" id="fArea" aria-label="Área"><option value="">Todas as áreas</option></select>
+    </div>
+
+    <div class="grid top">
+        <section class="panel c8 flush">
+            <header><h2>Planos de ramp up</h2><span class="meta" id="planosMeta"></span></header>
+            <div class="table-wrap">
+                <table class="resp">
+                    <thead><tr><th>AA</th><th>Processo</th><th>LC</th><th class="n">Horas hoje</th><th class="n">Plano hoje</th><th>Ritmo</th><th class="n">Data alvo</th><th></th></tr></thead>
+                    <tbody id="planos"></tbody>
+                </table>
+            </div>
+        </section>
+        <section class="panel c4">
+            <header><h2>Curva atual por nível</h2><span class="meta" id="distMeta"></span></header>
+            <div class="chart" id="distChart"></div>
+        </section>
+    </div>
+
+    <section class="panel flush">
+        <header><h2>Learning curve atual dos AAs</h2><span class="meta" id="curvasMeta"></span></header>
+        <div class="table-wrap">
+            <table class="resp">
+                <thead><tr><th>AA</th><th>Área · turno</th><th>Processo</th><th>LC</th><th class="n">Horas no processo</th><th class="n">Rate na LC</th><th class="n">Semana</th><th></th></tr></thead>
+                <tbody id="curvas"></tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<dialog class="lp-dialog" id="dlgPlano" aria-labelledby="dpTitle">
+    <form id="formPlano" method="dialog">
+        <div class="dlg-head"><h2 id="dpTitle">Novo plano de ramp up</h2><button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button></div>
+        <div class="dlg-body">
+            <div class="form-grid">
+                <div class="field"><label for="pLogin">Login do AA</label><input class="input" id="pLogin" name="login" required></div>
+                <div class="field"><label for="pProc">Processo</label><input class="input" id="pProc" name="processo" list="dlProcessos" required></div>
+                <div class="field"><label for="pAlvo">Nível alvo</label>
+                    <select class="input" id="pAlvo" name="nivel_alvo" required>{% for n in lc_niveis %}<option {% if n == 'LC3' %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+                <div class="field"><label for="pHs">Horas no processo por semana</label><input class="input num" type="number" step="0.5" min="0.5" id="pHs" name="horas_semana" value="20" required></div>
+                <div class="field"><label for="pIni">Início do plano</label><input class="input" type="date" id="pIni" name="data_inicio"></div>
+                <div class="field"><label for="pAlvoData">Data alvo combinada</label><input class="input" type="date" id="pAlvoData" name="data_alvo" aria-describedby="pAlvoHint"><span class="hint" id="pAlvoHint">Vazio = calculada pelas horas por semana.</span></div>
+                <div class="field"><label for="pHi">Horas iniciais</label><input class="input num" type="number" step="0.1" min="0" id="pHi" name="horas_inicio" aria-describedby="pHiHint"><span class="hint" id="pHiHint">Vazio = horas do LC atual.</span></div>
+                <div class="field"><label for="pTicket">Ticket do Maestro</label><input class="input num" id="pTicket" name="ticket_id" inputmode="numeric"></div>
+                <div class="field full"><label for="pMotivo">Motivo / ajuste na learning curve</label><textarea class="input" id="pMotivo" name="ajuste_motivo"></textarea></div>
+            </div>
+            <div class="notice neg" id="pErro" hidden></div>
+        </div>
+        <div class="dlg-foot"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Criar plano</button></div>
+    </form>
+</dialog>
+<datalist id="dlProcessos"></datalist>
+
+<dialog class="lp-dialog wide" id="dlgDetalhe" aria-labelledby="ddTitle">
+    <div class="dlg-head"><div><h2 id="ddTitle">—</h2><p class="meta-line" id="ddMeta"></p></div><button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button></div>
+    <div class="dlg-body">
+        <div id="ddFinding"></div>
+        <div><div class="chart-head"><h3>Horas no processo: plano contra hoje</h3><span class="meta" id="ddLegend"></span></div><div class="chart" id="ddChart"></div></div>
+        {% if can_edit_learning %}
+        <form id="formAjuste" class="form-grid">
+            <div class="field"><label for="aHs">Horas por semana</label><input class="input num" type="number" step="0.5" min="0.5" id="aHs" name="horas_semana"></div>
+            <div class="field"><label for="aAlvo">Nível alvo</label><select class="input" id="aAlvo" name="nivel_alvo">{% for n in lc_niveis %}<option>{{ n }}</option>{% endfor %}</select></div>
+            <div class="field"><label for="aData">Data alvo</label><input class="input" type="date" id="aData" name="data_alvo"></div>
+            <div class="field"><label for="aStatus">Status</label><select class="input" id="aStatus" name="status">{% for s in rampup_status_list %}<option>{{ s }}</option>{% endfor %}</select></div>
+            <div class="field full"><label for="aMotivo">Motivo do ajuste</label><textarea class="input" id="aMotivo" name="ajuste_motivo"></textarea></div>
+        </form>
+        {% endif %}
+    </div>
+    {% if can_edit_learning %}
+    <div class="dlg-foot">
+        <button class="btn danger left" type="button" id="ddExcluir">Excluir plano</button>
+        <button class="btn" type="button" id="ddSugestao" hidden>Usar ritmo sugerido</button>
+        <button class="btn primary" type="button" id="ddSalvar">Salvar ajuste</button>
+    </div>
+    {% endif %}
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/learning/rampup.js') }}"></script>{% endblock %}

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Entrar · Learning Portal</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Crect width='22' height='22' rx='5' fill='%23141414'/%3E%3Cpath d='M5 16 L9 12 L12 14 L17 6' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/learning.css') }}">
+</head>
+<body>
+<main class="lp-login">
+    <section class="side">
+        <div class="lp-brand">
+            <svg class="lp-mark" viewBox="0 0 22 22" aria-hidden="true"><rect width="22" height="22" rx="5" fill="#141414"/><path d="M5 16 L9 12 L12 14 L17 6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="6" r="1.8" fill="#1d5fbf" stroke="#fff" stroke-width="1"/></svg>
+            Learning Portal
+        </div>
+        <div>
+            <h1>Do primeiro dia ao processo apto</h1>
+            <p>Onboarding, treinamentos e a curva de aprendizado de cada AA do site, num lugar só.</p>
+            <div class="mods">
+                <div><strong>Planning Onboarding</strong><span>vagas de integração por mês</span></div>
+                <div><strong>Planning Training</strong><span>turmas com regras de pré-requisito</span></div>
+                <div><strong>LC Ramp up</strong><span>plano contra a curva real</span></div>
+                <div><strong>Learning Ticket</strong><span>pedidos do Maestro</span></div>
+                <div><strong>Learning Creation</strong><span>catálogo e validador de aptidão</span></div>
+            </div>
+        </div>
+        <p class="meta-line">Mesmo acesso do HC Overview.</p>
+    </section>
+    <section class="form-side">
+        <form method="POST">
+            <h2>Entrar</h2>
+            {% if erro %}<div class="notice neg" role="alert">{{ erro }}</div>{% endif %}
+            <input type="hidden" name="next" value="{{ next_page }}">
+            <div class="field">
+                <label for="fc">Site (FC)</label>
+                <select class="input" id="fc" name="fc" required>
+                    {% for key, item in fc_options.items() %}
+                    <option value="{{ key }}" {% if key == selected_fc %}selected{% endif %}>{{ item.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label for="login">Login</label>
+                <input class="input" type="text" id="login" name="login" required autofocus autocomplete="username">
+            </div>
+            <button type="submit" class="btn primary">Entrar no Learning Portal</button>
+        </form>
+    </section>
+</main>
+</body>
+</html>

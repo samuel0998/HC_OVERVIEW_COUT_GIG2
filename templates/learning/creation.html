@@ -1,0 +1,155 @@
+{% extends "learning/base.html" %}
+{% block title %}Learning Creation{% endblock %}
+{% block content %}
+<div class="title-row">
+    <div>
+        <h1>Learning Creation</h1>
+        <p class="finding" id="finding">Catálogo de treinamentos internos e trilhas que tornam o AA apto em cada processo.</p>
+    </div>
+    <div class="actions">
+        {% if can_edit_learning %}<button class="btn primary" type="button" id="btnNovoTrein">Novo treinamento</button>{% endif %}
+    </div>
+</div>
+
+<nav class="tabs" role="tablist" aria-label="Seções">
+    <a href="#validador" role="tab" data-tab="validador">Validador de processo</a>
+    <a href="#catalogo" role="tab" data-tab="catalogo">Catálogo</a>
+    <a href="#conclusoes" role="tab" data-tab="conclusoes">Conclusões</a>
+    {% if can_edit_learning %}<a href="#importar" role="tab" data-tab="importar">Cadastro em massa</a>{% endif %}
+</nav>
+
+{# ---------- validador ---------- #}
+<section data-view="validador" hidden>
+    <div class="grid top">
+        <section class="panel c4">
+            <header><h2>Processos com trilha</h2>{% if can_edit_learning %}<button class="card-link" type="button" id="btnNovoProc">Nova trilha</button>{% endif %}</header>
+            <div class="rows proc-list" id="procList"></div>
+        </section>
+        <div class="c8 stack">
+            <section class="panel">
+                <header><h2 id="trailTitle">Trilha do processo</h2><span class="meta" id="trailMeta"></span></header>
+                <div class="field" style="margin-bottom:16px">
+                    <label for="trailProc">Processo</label>
+                    <input class="input" id="trailProc" placeholder="Ex.: Each Receive" list="dlProcCat" {% if not can_edit_learning %}readonly{% endif %}>
+                </div>
+                <div class="trail" id="trail"></div>
+                {% if can_edit_learning %}
+                <div class="toolbar" style="margin:12px 0 0">
+                    <button class="btn" type="button" id="addReq">Adicionar treinamento</button>
+                    <span class="spacer"></span>
+                    <button class="btn primary" type="button" id="saveTrail">Salvar trilha</button>
+                </div>
+                {% endif %}
+            </section>
+            <section class="panel flush">
+                <header style="flex-wrap:wrap">
+                    <h2 id="valTitle">Quem está apto</h2>
+                    <div class="toolbar" style="margin:0">
+                        <input class="input" id="valLogin" placeholder="Login (opcional)" aria-label="Login" style="height:32px;width:160px">
+                        <select class="input" id="valSit" aria-label="Situação" style="height:32px"><option value="">Todos</option><option value="aptos">Aptos</option><option value="pendentes">Pendentes</option></select>
+                        <button class="btn sm" type="button" id="runVal">Validar</button>
+                    </div>
+                </header>
+                <div class="table-wrap" style="margin-top:12px">
+                    <table class="resp">
+                        <thead><tr><th>AA</th><th>Área · turno</th><th>Trilha</th><th>Progresso</th><th>Próximo</th></tr></thead>
+                        <tbody id="valRows"><tr><td colspan="5"><div class="empty">Escolha um processo para ver quem está apto.</div></td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </div>
+</section>
+<datalist id="dlProcCat"></datalist>
+
+{# ---------- catalogo ---------- #}
+<section data-view="catalogo" hidden>
+    <section class="panel flush">
+        <header><input class="input search" id="catQ" placeholder="Buscar treinamento, código ou processo" aria-label="Buscar" style="height:32px;width:300px"><span class="meta" id="catMeta"></span></header>
+        <div class="table-wrap" style="margin-top:12px">
+            <table class="resp">
+                <thead><tr><th>Código</th><th>Treinamento</th><th>Processo</th><th>Categoria · modalidade</th><th class="n">Carga</th><th class="n">Validade</th><th class="n">Vagas</th><th></th></tr></thead>
+                <tbody id="catRows"></tbody>
+            </table>
+        </div>
+    </section>
+</section>
+
+{# ---------- conclusoes ---------- #}
+<section data-view="conclusoes" hidden>
+    <div class="grid top">
+        <section class="panel c8 flush">
+            <header><h2>Últimas conclusões</h2><input class="input" id="concLogin" placeholder="Filtrar por login" aria-label="Filtrar por login" style="height:32px;width:200px"></header>
+            <div class="table-wrap" style="margin-top:12px">
+                <table class="resp">
+                    <thead><tr><th>AA</th><th>Treinamento</th><th class="n">Concluído</th><th class="n">Vence</th><th>Resultado</th><th>Origem</th></tr></thead>
+                    <tbody id="concRows"></tbody>
+                </table>
+            </div>
+        </section>
+        {% if can_edit_learning %}
+        <section class="panel c4">
+            <header><h2>Registrar conclusão</h2></header>
+            <form id="formConc" class="stack">
+                <div class="field"><label for="cLogin">Login do AA</label><input class="input" id="cLogin" name="login" required></div>
+                <div class="field"><label for="cTrein">Treinamento</label><select class="input" id="cTrein" name="treinamento_id" required><option value="">Selecione</option></select></div>
+                <div class="field"><label for="cData">Data</label><input class="input" type="date" id="cData" name="data_conclusao" required></div>
+                <div class="field"><label for="cRes">Resultado</label><select class="input" id="cRes" name="resultado"><option>Aprovado</option><option>Reprovado</option></select></div>
+                <div class="field"><label for="cInst">Instrutor</label><input class="input" id="cInst" name="instrutor"></div>
+                <button class="btn primary" type="submit">Registrar</button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+</section>
+
+{# ---------- importacao ---------- #}
+{% if can_edit_learning %}
+<section data-view="importar" hidden>
+    <div class="grid top">
+        <section class="panel c6">
+            <header><h2>Treinamentos em massa</h2><a class="card-link" href="{{ url_for('learning.baixar_modelo_treinamentos') }}?tipo=catalogo">Baixar modelo</a></header>
+            <form class="upload" data-up="/treinamentos/importar">
+                <label class="drop"><input type="file" name="arquivo" accept=".xlsx,.xls,.csv" hidden required><span>Solte a planilha aqui ou clique para escolher</span><span class="meta-line">.xlsx ou .csv · colunas: codigo, nome, processo, categoria, modalidade, carga_horas, validade_dias, capacidade_padrao, descricao</span></label>
+                <button class="btn primary" type="submit">Importar treinamentos</button>
+                <div class="result"></div>
+            </form>
+        </section>
+        <section class="panel c6">
+            <header><h2>Conclusões em massa</h2><a class="card-link" href="{{ url_for('learning.baixar_modelo_treinamentos') }}?tipo=conclusoes">Baixar modelo</a></header>
+            <form class="upload" data-up="/conclusoes/importar">
+                <label class="drop"><input type="file" name="arquivo" accept=".xlsx,.xls,.csv" hidden required><span>Solte a planilha aqui ou clique para escolher</span><span class="meta-line">.xlsx ou .csv · colunas: login, treinamento (nome ou código), data_conclusao, resultado, nota, instrutor</span></label>
+                <button class="btn primary" type="submit">Importar conclusões</button>
+                <div class="result"></div>
+            </form>
+        </section>
+    </div>
+</section>
+{% endif %}
+
+<dialog class="lp-dialog" id="dlgTrein" aria-labelledby="dtrTitle">
+    <form id="formTrein" method="dialog">
+        <div class="dlg-head"><h2 id="dtrTitle">Novo treinamento</h2><button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button></div>
+        <div class="dlg-body">
+            <div class="form-grid">
+                <div class="field"><label for="trCod">Código</label><input class="input mono" id="trCod" name="codigo" maxlength="40" placeholder="ER-D1"></div>
+                <div class="field"><label for="trNome">Nome</label><input class="input" id="trNome" name="nome" required maxlength="150" placeholder="Each Receive Day 1"></div>
+                <div class="field"><label for="trProc">Processo</label><input class="input" id="trProc" name="processo" maxlength="100" list="dlProcCat"></div>
+                <div class="field"><label for="trCat">Categoria</label><select class="input" id="trCat" name="categoria">{% for c in categorias_treinamento %}<option {% if c == 'Processo' %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+                <div class="field"><label for="trMod">Modalidade</label><select class="input" id="trMod" name="modalidade">{% for m in modalidades %}<option>{{ m }}</option>{% endfor %}</select></div>
+                <div class="field"><label for="trCarga">Carga (horas)</label><input class="input num" type="number" step="0.5" min="0" id="trCarga" name="carga_horas"></div>
+                <div class="field"><label for="trVal">Validade (dias)</label><input class="input num" type="number" min="0" id="trVal" name="validade_dias" aria-describedby="trValHint"><span class="hint" id="trValHint">Vazio = não vence.</span></div>
+                <div class="field"><label for="trCap">Vagas por turma</label><input class="input num" type="number" min="1" id="trCap" name="capacidade_padrao" value="10"></div>
+                <div class="field full"><label for="trDesc">Descrição</label><textarea class="input" id="trDesc" name="descricao"></textarea></div>
+            </div>
+            <div class="notice neg" id="trErro" hidden></div>
+        </div>
+        <div class="dlg-foot">
+            <button class="btn danger left" type="button" id="trExcluir" hidden>Excluir</button>
+            <button class="btn" type="button" data-close>Cancelar</button>
+            <button class="btn primary" type="submit">Salvar treinamento</button>
+        </div>
+    </form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/learning/creation.js') }}"></script>{% endblock %}

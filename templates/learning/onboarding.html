@@ -1,0 +1,10 @@
+{% extends "learning/base.html" %}
+{% block title %}Planning Onboarding{% endblock %}
+{% block content %}
+{% set tipo = "ONBOARDING" %}{% set titulo_tela = "Planning Onboarding" %}
+{% include "learning/_planning.html" %}
+{% endblock %}
+{% block scripts %}
+<script>window.LP.tipo = "ONBOARDING";</script>
+<script src="{{ url_for('static', filename='js/learning/planning.js') }}"></script>
+{% endblock %}

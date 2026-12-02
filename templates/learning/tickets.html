@@ -1,0 +1,58 @@
+{% extends "learning/base.html" %}
+{% block title %}Learning Ticket{% endblock %}
+{% block content %}
+<div class="title-row">
+    <div>
+        <h1>Learning Ticket</h1>
+        <p class="finding" id="finding">Carregando tickets do Maestro…</p>
+    </div>
+    <span class="stamp" id="stamp"></span>
+</div>
+
+<div class="stack">
+    <section class="kpis" role="tablist" aria-label="Status no Learning">
+        <div class="kpi" role="tab" tabindex="0" aria-selected="true" data-status=""><div class="kpi-label">Todos</div><div class="kpi-value" id="kTotal">—</div></div>
+        <div class="kpi" role="tab" tabindex="0" aria-selected="false" data-status="Novo"><div class="kpi-label">Novos</div><div class="kpi-value" id="kNovo">—</div></div>
+        <div class="kpi" role="tab" tabindex="0" aria-selected="false" data-status="Em planejamento"><div class="kpi-label">Em planejamento</div><div class="kpi-value" id="kPlan">—</div></div>
+        <div class="kpi" role="tab" tabindex="0" aria-selected="false" data-status="Agendado"><div class="kpi-label">Agendados</div><div class="kpi-value" id="kAg">—</div></div>
+        <div class="kpi" role="tab" tabindex="0" aria-selected="false" data-status="Concluído"><div class="kpi-label">Concluídos</div><div class="kpi-value" id="kConc">—</div></div>
+    </section>
+
+    <section class="panel flush">
+        <header style="flex-wrap:wrap">
+            <div class="segmented scroll" role="group" aria-label="Pedido">
+                <button type="button" aria-pressed="true" data-cat="">Todos</button>
+                <button type="button" aria-pressed="false" data-cat="Onboarding">Onboarding <span class="num" id="cOn"></span></button>
+                <button type="button" aria-pressed="false" data-cat="Treinamento">Treinamento <span class="num" id="cTr"></span></button>
+                <button type="button" aria-pressed="false" data-cat="Ramp up">Ramp up <span class="num" id="cRu"></span></button>
+                <button type="button" aria-pressed="false" data-cat="Outro">Outras premissas</button>
+            </div>
+            <input class="input search" id="fQ" placeholder="Buscar ticket, AA, processo" aria-label="Buscar" style="height:32px;width:260px">
+        </header>
+        <div class="table-wrap" style="margin-top:12px">
+            <table class="resp">
+                <thead><tr><th>Ticket</th><th>Pedido</th><th>AA</th><th>Processo · setor</th><th class="n">Data</th><th>Status no Learning</th><th></th></tr></thead>
+                <tbody id="tickets"></tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<dialog class="lp-dialog" id="dlgTicket" aria-labelledby="dtTitle">
+    <div class="dlg-head"><div><h2 id="dtTitle">—</h2><p class="meta-line" id="dtMeta"></p></div><button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button></div>
+    <div class="dlg-body">
+        <div id="dtNota"></div>
+        <div id="dtAcao"></div>
+        {% if can_edit_learning %}
+        <form id="formTicket" class="form-grid">
+            <div class="field"><label for="tCat">Pedido</label><select class="input" id="tCat" name="categoria"><option>Onboarding</option><option>Treinamento</option><option>Ramp up</option><option>Outro</option></select></div>
+            <div class="field"><label for="tStatus">Status no Learning</label><select class="input" id="tStatus" name="status">{% for s in ticket_status_list %}<option>{{ s }}</option>{% endfor %}</select></div>
+            <div class="field full"><label for="tResp">Responsável no Learning</label><input class="input" id="tResp" name="responsavel_login" placeholder="login"></div>
+            <div class="field full"><label for="tObs">Observação</label><textarea class="input" id="tObs" name="observacao"></textarea></div>
+        </form>
+        {% endif %}
+    </div>
+    {% if can_edit_learning %}<div class="dlg-foot"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="dtSalvar">Salvar acompanhamento</button></div>{% endif %}
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/learning/tickets.js') }}"></script>{% endblock %}

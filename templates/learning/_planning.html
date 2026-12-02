@@ -1,0 +1,124 @@
+{# Planning compartilhado por Onboarding e Treinamento. Espera: tipo, titulo_tela #}
+<div class="title-row">
+    <div>
+        <h1>{{ titulo_tela }}</h1>
+        <p class="finding" id="finding">Carregando o mês…</p>
+    </div>
+    <div class="actions">
+        <div class="segmented" role="group" aria-label="Período">
+            <button type="button" aria-pressed="true" data-view="mes">Mês</button>
+            <button type="button" aria-pressed="false" data-view="ano">Ano</button>
+        </div>
+        {% if can_edit_learning %}<button class="btn primary" type="button" id="btnNova">Nova sessão</button>{% endif %}
+    </div>
+</div>
+
+<div class="stack">
+    <section class="kpis" aria-label="Resumo do período">
+        <div class="kpi"><div class="kpi-label">Sessões</div><div class="kpi-value" id="kSess">—</div></div>
+        <div class="kpi"><div class="kpi-label">Vagas abertas</div><div class="kpi-value" id="kVagas">—</div></div>
+        <div class="kpi"><div class="kpi-label">Inscritos</div><div class="kpi-value" id="kInsc">—</div></div>
+        <div class="kpi"><div class="kpi-label">Ocupação</div><div class="kpi-value" id="kOcup">—</div></div>
+    </section>
+
+    <div class="grid top">
+        <section class="panel c8" id="calPanel">
+            <header>
+                <div class="cal-head">
+                    <button class="btn icon-btn" type="button" id="prev" aria-label="Período anterior">‹</button>
+                    <h2 class="month" id="periodo">—</h2>
+                    <button class="btn icon-btn" type="button" id="next" aria-label="Próximo período">›</button>
+                    <button class="btn ghost sm" type="button" id="hoje">Hoje</button>
+                </div>
+                <div class="cal-head">
+                    <select class="input" id="fTurno" aria-label="Turno" style="height:32px">
+                        <option value="">Todos os turnos</option>
+                        <option>BLUE DAY</option><option>BLUE NIGHT</option><option>RED DAY</option><option>RED NIGHT</option><option>ADM</option>
+                    </select>
+                    <select class="input" id="fStatus" aria-label="Status" style="height:32px">
+                        <option value="">Todos os status</option>
+                        {% for s in sessao_status %}<option>{{ s }}</option>{% endfor %}
+                    </select>
+                </div>
+            </header>
+            <div id="calBody" class="cal-wrap"></div>
+        </section>
+
+        <div class="c4 stack">
+            <section class="panel">
+                <header><h2>Próximas sessões</h2><span class="meta" id="proxMeta"></span></header>
+                <div class="rows" id="proximas"></div>
+            </section>
+            <section class="panel">
+                <header><h2>Vagas por turno</h2><span class="meta">no período</span></header>
+                <div class="rows" id="turnos"></div>
+            </section>
+            {% if tipo == 'TREINAMENTO' %}
+            <section class="panel">
+                <header><h2>Regras de treinamento</h2><a class="card-link" href="{{ url_for('learning.creation_page') }}#validador">Editar</a></header>
+                <div class="rows" id="regras"></div>
+            </section>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{# ---- dialogo: criar / editar sessao ---- #}
+<dialog class="lp-dialog" id="dlgForm" aria-labelledby="dlgFormTitle">
+    <form id="formSessao" method="dialog">
+        <div class="dlg-head"><h2 id="dlgFormTitle">Nova sessão</h2><button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button></div>
+        <div class="dlg-body">
+            <div class="form-grid">
+                <div class="field full"><label for="sTitulo">Título</label><input class="input" id="sTitulo" name="titulo" required maxlength="150"></div>
+                <div class="field"><label for="sTrein">Treinamento</label>
+                    <select class="input" id="sTrein" name="treinamento_id"><option value="">{{ 'Integração (sem treinamento do catálogo)' if tipo == 'ONBOARDING' else 'Selecione' }}</option></select></div>
+                <div class="field"><label for="sProc">Processo</label><input class="input" id="sProc" name="processo" maxlength="100"></div>
+                <div class="field"><label for="sData">Data</label><input class="input" type="date" id="sData" name="data" required></div>
+                <div class="field"><label for="sCap">Vagas</label><input class="input num" type="number" min="1" id="sCap" name="capacidade" value="10" required></div>
+                <div class="field"><label for="sIni">Início</label><input class="input" type="time" id="sIni" name="hora_inicio"></div>
+                <div class="field"><label for="sFim">Fim</label><input class="input" type="time" id="sFim" name="hora_fim"></div>
+                <div class="field"><label for="sTurno">Turno</label>
+                    <select class="input" id="sTurno" name="turno"><option value="">—</option><option>BLUE DAY</option><option>BLUE NIGHT</option><option>RED DAY</option><option>RED NIGHT</option><option>ADM</option></select></div>
+                <div class="field"><label for="sArea">Área</label><input class="input" id="sArea" name="area" maxlength="50"></div>
+                <div class="field"><label for="sLocal">Local</label><input class="input" id="sLocal" name="local" maxlength="100"></div>
+                <div class="field"><label for="sInst">Instrutor</label><input class="input" id="sInst" name="instrutor" maxlength="150"></div>
+                <div class="field"><label for="sStatus">Status</label>
+                    <select class="input" id="sStatus" name="status">{% for s in sessao_status %}<option>{{ s }}</option>{% endfor %}</select></div>
+                <div class="field"><label for="sTicket">Ticket do Maestro</label><input class="input num" id="sTicket" name="ticket_id" inputmode="numeric"></div>
+                <div class="field full"><label for="sObs">Observação</label><textarea class="input" id="sObs" name="observacao"></textarea></div>
+            </div>
+            <div class="notice neg" id="formErro" hidden></div>
+        </div>
+        <div class="dlg-foot">
+            <button class="btn" type="button" data-close>Cancelar</button>
+            <button class="btn primary" type="submit">Salvar sessão</button>
+        </div>
+    </form>
+</dialog>
+
+{# ---- dialogo: detalhe da sessao, participantes ---- #}
+<dialog class="lp-dialog wide" id="dlgSessao" aria-labelledby="dsTitulo">
+    <div class="dlg-head">
+        <div><h2 id="dsTitulo">—</h2><p class="meta-line" id="dsMeta"></p></div>
+        <button class="btn ghost icon-btn" type="button" data-close aria-label="Fechar">✕</button>
+    </div>
+    <div class="dlg-body">
+        {% if can_edit_learning %}
+        <form id="formInscricao" class="toolbar" style="margin:0">
+            <input class="input search" id="insLogin" name="login" placeholder="Login ou nome do associado" aria-label="Login do associado" required>
+            <button class="btn" type="submit">Inscrever</button>
+            <span class="spacer"></span>
+            <span class="meta-line num" id="dsVagas"></span>
+        </form>
+        <div id="insValidacao"></div>
+        {% endif %}
+        <div id="dsParts"></div>
+    </div>
+    {% if can_edit_learning %}
+    <div class="dlg-foot">
+        <button class="btn danger left" type="button" id="dsExcluir">Excluir sessão</button>
+        <button class="btn" type="button" id="dsEditar">Editar</button>
+        <button class="btn primary" type="button" id="dsConcluir">Concluir e registrar presentes</button>
+    </div>
+    {% endif %}
+</dialog>
