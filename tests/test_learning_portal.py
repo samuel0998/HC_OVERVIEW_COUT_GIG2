@@ -145,6 +145,24 @@ class LearningPortalTest(unittest.TestCase):
         r = self.client.get("/learning/api/tickets")
         self.assertEqual(r.status_code, 200)
 
+    def test_ticket_validado_sem_premise_id_nao_quebra_paginas(self):
+        # Producao (CNF2): ticket validado fica com premise_id NULL e o ORM devolvia None,
+        # derrubando todas as telas com AttributeError no contador do menu.
+        from sqlalchemy.schema import CreateTable
+        ddl = str(CreateTable(Ticket.__table__).compile(db.engine))
+        ddl = ddl.replace("premise_id INTEGER NOT NULL", "premise_id INTEGER")
+        ddl = ddl.replace(", \n\tPRIMARY KEY (premise_id)", "").replace(",\n\tPRIMARY KEY (premise_id)", "")
+        with db.engine.begin() as cx:
+            cx.exec_driver_sql("DROP TABLE tickets")
+            cx.exec_driver_sql(ddl)
+            cx.exec_driver_sql("INSERT INTO tickets (premise_id, id, premise_type) VALUES (NULL, 900, 'ON')")
+            cx.exec_driver_sql("INSERT INTO tickets (premise_id, id, premise_type) VALUES (7, 901, 'ON')")
+        db.session.expire_all()
+        r = self.client.get("/learning/onboarding")
+        self.assertEqual(r.status_code, 200)
+        dados = self.client.get("/learning/api/tickets?todos=1").get_json()
+        self.assertEqual([t["ticket_id"] for t in dados["tickets"]], [901])
+
     def test_host_do_subdominio(self):
         with self.app.test_request_context("/", base_url="https://LearningPortal.software.hcoverviewcout.online"):
             self.assertTrue(is_learning_portal_host())

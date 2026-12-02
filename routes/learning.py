@@ -174,8 +174,11 @@ def _classificar_ticket_learning(ticket):
 def _carregar_tickets_maestro():
     """Le os tickets ativos da tabela externa 'tickets' sem quebrar se nao existir."""
     try:
-        return (
+        tickets = (
             Ticket.query
+            # premise_id e' a PK do model e vira NULL depois que o ticket e' validado;
+            # sem esse filtro o ORM devolve None para essas linhas (mesma regra de routes/hc.py).
+            .filter(Ticket.premise_id.isnot(None))
             .filter(db.or_(Ticket.hcview_cancelado.is_(False), Ticket.hcview_cancelado.is_(None)))
             .order_by(Ticket.work_date.desc().nullslast(), Ticket.premise_id.desc())
             .limit(400)
@@ -184,6 +187,7 @@ def _carregar_tickets_maestro():
     except Exception:
         db.session.rollback()
         return []
+    return [t for t in tickets if t is not None]
 
 
 def _contagem_tickets_novos():
