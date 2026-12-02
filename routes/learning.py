@@ -54,6 +54,36 @@ from models.ticket import Ticket
 
 learning_bp = Blueprint("learning", __name__, url_prefix="/learning")
 
+LP_MODELOS = (
+    LPTreinamento, LPRequisitoProcesso, LPConclusao, LPSessao,
+    LPParticipante, LPRampupPlano, LPTicketAcompanhamento,
+)
+_FCS_COM_TABELAS_LP = set()
+
+
+@learning_bp.before_app_request
+def _garantir_tabelas_learning():
+    """Cria as tabelas lp_* da FC atual se ainda nao existirem.
+
+    O boot (app.py) cria tudo num unico create_all; no Postgres o DDL e'
+    transacional, entao qualquer falha ali (ou uma FC sob demanda que nao
+    passou pelo boot) deixa o portal sem as tabelas e toda tela vira 500.
+    Aqui so' as lp_* sao tocadas, com checkfirst, uma vez por FC/processo.
+    """
+    if not request.path.startswith("/learning"):
+        return
+    fc = get_current_fc()
+    if fc in _FCS_COM_TABELAS_LP or fc not in db.engines:
+        return
+    try:
+        engine = db.engines[fc]
+        tabelas = [m.__table__ for m in LP_MODELOS]
+        db.metadatas[None].create_all(bind=engine, tables=tabelas, checkfirst=True)
+        _FCS_COM_TABELAS_LP.add(fc)
+        print(f"[LEARNING:{fc}] Tabelas lp_* verificadas na primeira requisicao.")
+    except Exception as e:
+        print(f"[LEARNING:{fc}] ERRO ao criar tabelas lp_*: {e}")
+
 DEFAULT_LEARNING_HOSTS = (
     "learningportal.software.hcoverviewcout.online",
 )
@@ -160,9 +190,15 @@ def _contagem_tickets_novos():
     tickets = _carregar_tickets_maestro()
     if not tickets:
         return 0
-    acomp_map = {
-        a.ticket_id: a for a in LPTicketAcompanhamento.query.all()
-    }
+    # So' alimenta o contador do menu: nunca pode derrubar a pagina inteira.
+    try:
+        acomp_map = {
+            a.ticket_id: a for a in LPTicketAcompanhamento.query.all()
+        }
+    except Exception as e:
+        db.session.rollback()
+        print(f"[LEARNING] Contador de tickets indisponivel: {e}")
+        return 0
     total = 0
     for t in tickets:
         cat = _classificar_ticket_learning(t)
