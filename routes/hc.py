@@ -2798,6 +2798,102 @@ def programar_desarquivamento_ticket(premise_id):
     })
 
 
+def _ids_premissa_do_payload(data, chave="premise_ids"):
+    ids = []
+    for valor in (data.get(chave) or []):
+        try:
+            ids.append(int(valor))
+        except (TypeError, ValueError):
+            continue
+    return list(dict.fromkeys(ids))
+
+
+@hc_bp.route("/api/hc/tickets/arquivar-em-massa", methods=["POST"])
+@login_required
+def arquivar_tickets_em_massa():
+    """Botao 'Arquivar todas' das Pendencias: arquiva de uma vez os tickets que
+    o Planning (LC-HARD-EXPERT) esta vendo na lista (filtros ja aplicados no front).
+    Mesma regra do arquivar individual: zera qualquer agendamento antigo."""
+    if not current_user.is_hard_expert:
+        return jsonify({"erro": "Somente o time de Planning (LC-HARD-EXPERT) pode arquivar tickets."}), 403
+    ids = _ids_premissa_do_payload(request.get_json(silent=True) or {})
+    if not ids:
+        return jsonify({"erro": "Nenhum ticket informado."}), 400
+
+    agora = datetime.utcnow()
+    arquivados = 0
+    for ticket in Ticket.query.filter(Ticket.premise_id.in_(ids)).all():
+        if ticket is None or ticket.hcview_arquivado or ticket.hcview_cancelado or ticket.hcview_resolvido:
+            continue
+        ticket.hcview_arquivado = True
+        ticket.hcview_arquivado_por = current_user.login
+        ticket.hcview_arquivado_em = agora
+        ticket.hcview_desarquivar_em = None
+        ticket.hcview_desarquivar_agendado_por = None
+        arquivados += 1
+    db.session.commit()
+    return jsonify({"mensagem": f"{arquivados} ticket(s) arquivado(s).", "arquivados": arquivados})
+
+
+@hc_bp.route("/api/hc/tickets/programar-desarquivamento-em-massa", methods=["POST"])
+@login_required
+def programar_desarquivamento_em_massa():
+    """Botao 'Programar todas' da aba Arquivados: ativa de uma vez o
+    desarquivamento automatico de cada ticket, cada um com a sua data/hora
+    (a sugestao pre-preenchida ou a que o Planning ajustou no campo).
+    Payload: {"itens": [{"premise_id": 1, "em": "2026-12-03T05:00"}, ...]}."""
+    if not current_user.is_hard_expert:
+        return jsonify({"erro": "Somente o time de Planning (LC-HARD-EXPERT) pode programar desarquivamento."}), 403
+    itens = (request.get_json(silent=True) or {}).get("itens") or []
+    if not itens:
+        return jsonify({"erro": "Nenhum ticket informado."}), 400
+
+    fuso = ZoneInfo("America/Sao_Paulo")
+    agora_local = datetime.now(fuso)
+    datas = {}
+    erros = []
+    for item in itens:
+        try:
+            pid = int(item.get("premise_id"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        em_bruto = str(item.get("em") or "").strip()
+        if not em_bruto:
+            erros.append({"premise_id": pid, "erro": "Sem data/hora."})
+            continue
+        try:
+            data_hora_local = datetime.fromisoformat(em_bruto)
+        except ValueError:
+            erros.append({"premise_id": pid, "erro": "Data/hora inválida."})
+            continue
+        if data_hora_local.tzinfo is None:
+            data_hora_local = data_hora_local.replace(tzinfo=fuso)
+        if data_hora_local <= agora_local:
+            erros.append({"premise_id": pid, "erro": "Data/hora no passado."})
+            continue
+        datas[pid] = data_hora_local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+    programados = 0
+    if datas:
+        for ticket in Ticket.query.filter(Ticket.premise_id.in_(list(datas))).all():
+            if ticket is None:
+                continue
+            if not ticket.hcview_arquivado:
+                erros.append({"premise_id": ticket.premise_id, "erro": "Ticket não está arquivado."})
+                continue
+            ticket.hcview_desarquivar_em = datas[ticket.premise_id]
+            ticket.hcview_desarquivar_agendado_por = current_user.login
+            programados += 1
+        db.session.commit()
+
+    return jsonify({
+        "mensagem": f"{programados} desarquivamento(s) programado(s)."
+                    + (f" {len(erros)} ticket(s) ficaram de fora." if erros else ""),
+        "programados": programados,
+        "erros": erros,
+    })
+
+
 @hc_bp.route("/api/hc/tickets/<int:premise_id>/cancelar", methods=["POST"])
 @login_required
 def cancelar_ticket(premise_id):

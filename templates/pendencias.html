@@ -206,6 +206,10 @@ async function migrarPortalTickets() {
         <div style="display:flex;align-items:center;gap:8px;">
             <button type="button" id="btn-tickets-ativos" class="btn btn-sm primary" onclick="mudarAbaTickets(false)">Em aberto</button>
             <button type="button" id="btn-tickets-arquivados" class="btn btn-sm" style="display:none;" onclick="mudarAbaTickets(true)">Arquivados</button>
+            {% if current_user.is_hard_expert %}
+            <button type="button" id="btn-arquivar-todas" class="btn btn-sm" style="display:none;" onclick="arquivarTodosTickets()" title="Arquiva todos os tickets da lista (com os filtros aplicados)">– Arquivar todas</button>
+            <button type="button" id="btn-programar-todas" class="btn btn-sm" style="display:none;" onclick="programarTodosDesarquivamentos()" title="Ativa o desarquivamento automático de todos os tickets da lista, cada um com a data/hora do seu campo">📅 Programar todas</button>
+            {% endif %}
             <span id="ticket-loading" style="font-size:13px;color:var(--muted);">Carregando...</span>
         </div>
     </div>
@@ -313,6 +317,7 @@ async function migrarPortalTickets() {
     let abaArquivados = false;
     let ticketsCarregados = [];
     let podeGerenciarAtual = false;
+    let ticketsFiltradosAtual = [];   // o que esta na tela: base dos botoes "todas"
     let filtroTurnoTicket = [];   // vazio = todos (BLUE / RED)
 
     const ticketBusca = document.getElementById('ticket-busca');
@@ -362,6 +367,8 @@ async function migrarPortalTickets() {
             if (data.integracao_disponivel === false) {
                 ticketsCarregados = [];
                 podeGerenciarAtual = false;
+                ticketsFiltradosAtual = [];
+                atualizarBotoesEmMassa();
                 document.getElementById('ticket-tbody').innerHTML = '<tr><td colspan="11" style="text-align:center;padding:32px;color:var(--muted);">Integração de tickets ainda não disponível para este FC.</td></tr>';
                 document.getElementById('ticket-total-label').textContent = '';
                 return;
@@ -395,6 +402,8 @@ async function migrarPortalTickets() {
             }
             return true;
         });
+        ticketsFiltradosAtual = filtrados;
+        atualizarBotoesEmMassa();
 
         if (!ticketsCarregados.length) {
             const vazio = abaArquivados ? 'Nenhum ticket arquivado.' : 'Nenhum ticket de premissa em aberto. Tudo em dia!';
@@ -483,6 +492,71 @@ async function migrarPortalTickets() {
             ? `${ticketsCarregados.length} ${label}`
             : `${filtrados.length} de ${ticketsCarregados.length} ${label} (filtro aplicado)`;
     }
+
+    function atualizarBotoesEmMassa() {
+        const btnArq = document.getElementById('btn-arquivar-todas');
+        const btnProg = document.getElementById('btn-programar-todas');
+        if (!btnArq || !btnProg) return;
+        const temItens = podeGerenciarAtual && ticketsFiltradosAtual.length > 0;
+        btnArq.style.display = temItens && !abaArquivados ? '' : 'none';
+        btnProg.style.display = temItens && abaArquivados ? '' : 'none';
+        btnArq.textContent = `– Arquivar todas (${ticketsFiltradosAtual.length})`;
+        btnProg.textContent = `📅 Programar todas (${ticketsFiltradosAtual.length})`;
+    }
+
+    window.arquivarTodosTickets = async function () {
+        const ids = ticketsFiltradosAtual.filter(t => !t.arquivado).map(t => t.premise_id);
+        if (!ids.length) return;
+        if (!confirm(`Arquivar ${ids.length} ticket(s) da lista? Eles deixam de aparecer para os owners.`)) return;
+        try {
+            const res = await fetch('/api/hc/tickets/arquivar-em-massa', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ premise_ids: ids }),
+            });
+            const data = await res.json();
+            if (!res.ok) { alert(data.erro || 'Erro ao arquivar tickets.'); return; }
+            alert(data.mensagem);
+            carregarTickets();
+        } catch (e) {
+            alert('Erro ao arquivar tickets.');
+        }
+    };
+
+    window.programarTodosDesarquivamentos = async function () {
+        // Cada ticket usa a data/hora do proprio campo (sugestao ou valor ajustado).
+        const itens = ticketsFiltradosAtual.filter(t => t.arquivado).map(t => {
+            const input = document.getElementById(`desarq-input-${t.premise_id}`);
+            return { premise_id: t.premise_id, em: input ? input.value : '' };
+        });
+        const comData = itens.filter(i => i.em).length;
+        if (!itens.length) return;
+        if (!comData) { alert('Nenhum ticket da lista tem data/hora preenchida.'); return; }
+        const semData = itens.length - comData;
+        if (!confirm(`Programar o desarquivamento de ${comData} ticket(s), cada um com a data/hora do seu campo?`
+            + (semData ? `
+${semData} ticket(s) sem data/hora serão ignorados.` : ''))) return;
+        try {
+            const res = await fetch('/api/hc/tickets/programar-desarquivamento-em-massa', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ itens: itens }),
+            });
+            const data = await res.json();
+            if (!res.ok) { alert(data.erro || 'Erro ao programar desarquivamentos.'); return; }
+            let msg = data.mensagem;
+            if (data.erros && data.erros.length) {
+                msg += '
+
+' + data.erros.slice(0, 10).map(e => `Ticket ${e.premise_id}: ${e.erro}`).join('
+');
+            }
+            alert(msg);
+            carregarTickets();
+        } catch (e) {
+            alert('Erro ao programar desarquivamentos.');
+        }
+    };
 
     ticketBusca.addEventListener('input', renderizarTickets);
     ticketBtnLimpar.addEventListener('click', () => {

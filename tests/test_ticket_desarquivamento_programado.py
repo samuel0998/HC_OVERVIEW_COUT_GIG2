@@ -195,5 +195,60 @@ class DesarquivamentoProgramadoTest(unittest.TestCase):
         self.assertIsNone(ticket.hcview_desarquivar_agendado_por)
 
 
+    # ── Botoes "Arquivar todas" / "Programar todas" ─────────────────
+
+    def test_arquivar_todas_arquiva_so_os_ativos_informados(self):
+        a = self._criar_ticket_arquivado(8001, hcview_arquivado=False, hcview_arquivado_por=None, hcview_arquivado_em=None)
+        b = self._criar_ticket_arquivado(8002, hcview_arquivado=False, hcview_arquivado_por=None, hcview_arquivado_em=None)
+        fora = self._criar_ticket_arquivado(8003, hcview_arquivado=False, hcview_arquivado_por=None, hcview_arquivado_em=None)
+        r = self.client.post("/api/hc/tickets/arquivar-em-massa", json={"premise_ids": [8001, 8002, "x"]})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["arquivados"], 2)
+        for t in (a, b, fora):
+            db.session.refresh(t)
+        self.assertTrue(a.hcview_arquivado and b.hcview_arquivado)
+        self.assertEqual(a.hcview_arquivado_por, "planner1")
+        self.assertFalse(fora.hcview_arquivado)
+
+    def test_programar_todas_usa_a_data_de_cada_ticket(self):
+        t1 = self._criar_ticket_arquivado(8101)
+        t2 = self._criar_ticket_arquivado(8102)
+        t3 = self._criar_ticket_arquivado(8103)
+        em1 = datetime.now(SP) + timedelta(hours=2)
+        em2 = datetime.now(SP) + timedelta(days=1)
+        r = self.client.post("/api/hc/tickets/programar-desarquivamento-em-massa", json={"itens": [
+            {"premise_id": 8101, "em": em1.strftime("%Y-%m-%dT%H:%M")},
+            {"premise_id": 8102, "em": em2.strftime("%Y-%m-%dT%H:%M")},
+            {"premise_id": 8103, "em": ""},
+        ]})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        dados = r.get_json()
+        self.assertEqual(dados["programados"], 2)
+        self.assertEqual([e["premise_id"] for e in dados["erros"]], [8103])
+        for t in (t1, t2, t3):
+            db.session.refresh(t)
+        to_sp = lambda d: d.replace(tzinfo=ZoneInfo("UTC")).astimezone(SP).strftime("%Y-%m-%d %H:%M")
+        self.assertEqual(to_sp(t1.hcview_desarquivar_em), em1.strftime("%Y-%m-%d %H:%M"))
+        self.assertEqual(to_sp(t2.hcview_desarquivar_em), em2.strftime("%Y-%m-%d %H:%M"))
+        self.assertIsNone(t3.hcview_desarquivar_em)
+
+    def test_programar_todas_ignora_passado_e_nao_arquivado(self):
+        self._criar_ticket_arquivado(8201)
+        self._criar_ticket_arquivado(8202, hcview_arquivado=False)
+        passado = (datetime.now(SP) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        futuro = (datetime.now(SP) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        r = self.client.post("/api/hc/tickets/programar-desarquivamento-em-massa", json={"itens": [
+            {"premise_id": 8201, "em": passado}, {"premise_id": 8202, "em": futuro},
+        ]})
+        self.assertEqual(r.get_json()["programados"], 0)
+        self.assertEqual(len(r.get_json()["erros"]), 2)
+
+    def test_acoes_em_massa_exigem_hard_expert(self):
+        self.planning.is_hard_expert = False
+        self.assertEqual(self.client.post("/api/hc/tickets/arquivar-em-massa", json={"premise_ids": [1]}).status_code, 403)
+        self.assertEqual(self.client.post("/api/hc/tickets/programar-desarquivamento-em-massa",
+                                          json={"itens": [{"premise_id": 1, "em": "2099-01-01T05:00"}]}).status_code, 403)
+
+
 if __name__ == "__main__":
     unittest.main()
