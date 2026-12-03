@@ -534,8 +534,7 @@ async function migrarPortalTickets() {
         if (!comData) { alert('Nenhum ticket da lista tem data/hora preenchida.'); return; }
         const semData = itens.length - comData;
         if (!confirm(`Programar o desarquivamento de ${comData} ticket(s), cada um com a data/hora do seu campo?`
-            + (semData ? `
-${semData} ticket(s) sem data/hora serão ignorados.` : ''))) return;
+            + (semData ? `\n${semData} ticket(s) sem data/hora serão ignorados.` : ''))) return;
         try {
             const res = await fetch('/api/hc/tickets/programar-desarquivamento-em-massa', {
                 method: 'POST',
@@ -546,10 +545,7 @@ ${semData} ticket(s) sem data/hora serão ignorados.` : ''))) return;
             if (!res.ok) { alert(data.erro || 'Erro ao programar desarquivamentos.'); return; }
             let msg = data.mensagem;
             if (data.erros && data.erros.length) {
-                msg += '
-
-' + data.erros.slice(0, 10).map(e => `Ticket ${e.premise_id}: ${e.erro}`).join('
-');
+                msg += '\n\n' + data.erros.slice(0, 10).map(e => `Ticket ${e.premise_id}: ${e.erro}`).join('\n');
             }
             alert(msg);
             carregarTickets();
