@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.2.2
+// @version      1.3.0
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @grant        GM_setValue
@@ -34,7 +34,7 @@
   const whUrl = (location.search.match(/warehouseId=([A-Z0-9]+)/i) || [])[1] || 'CNF2';
   let cfg = Object.assign({
     wh: whUrl, presMin: 30, rateMin: 60, refreshMin: 5,
-    hcUrl: 'https://software.hcoverviewcout.online', hcFc: HC_FCS.includes(whUrl.toUpperCase()) ? whUrl.toUpperCase() : 'CNF2', hcKey: '', hcAuto: true,
+    hcUrl: 'https://software.hcoverviewcout.online', hcFc: HC_FCS.includes(whUrl.toUpperCase()) ? whUrl.toUpperCase() : 'CNF2', hcKey: '', hcAuto: true, hcTurno: '',
   }, safe(GM_getValue(LS, null)));
   // 1.2.0 apontava para o dominio raiz, que nao existe: corrige config ja salva.
   if (/^https?:\/\/(www\.)?hcoverviewcout\.online\/?$/i.test(cfg.hcUrl || '')) cfg.hcUrl = 'https://software.hcoverviewcout.online';
@@ -143,8 +143,11 @@
     const n = new Date(d.getTime() + 86400000); const e = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
     return { start: `${s}T00:00:00${TZ_OFFSET}`, end: `${e}T00:00:00${TZ_OFFSET}` };
   }
-  async function loadSegments(id) {
-    const r = dayRange();
+  // Ultimas N horas (cobre turno da noite que passa da meia-noite).
+  const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${TZ_OFFSET}`;
+  function lastHoursRange(h) { const now = new Date(); return { start: isoLocal(new Date(now.getTime() - h * 3600000)), end: isoLocal(new Date(now.getTime() + 3600000)) }; }
+  async function loadSegments(id, range) {
+    const r = range || dayRange();
     const html = await getText(`${BASE}/employee/timeDetails?employeeId=${encodeURIComponent(id)}&warehouseId=${cfg.wh}&startTime=${encodeURIComponent(r.start)}&endTime=${encodeURIComponent(r.end)}`);
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const segs = [];
@@ -196,6 +199,72 @@
   }
 
   // ===========================================================================
+  // VERIFICAÇÃO DO TURNO: o HC manda os logins do turno atual, o script
+  // consulta cada um no Time Details e devolve quem teve atividade.
+  // Usa a sessão do HC deste navegador (precisa estar logado no HC).
+  // ===========================================================================
+  function hcRequest(method, path, body) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method, url: cfg.hcUrl.replace(/\/+$/, '') + path, data: body ? JSON.stringify(body) : undefined,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, timeout: 30000,
+        onload: (r) => {
+          let d = {}; try { d = JSON.parse(r.responseText); } catch (e) { /* resposta sem JSON */ }
+          if (r.status === 401) return reject(new Error('Faça login no HC Overview neste navegador e tente de novo.'));
+          if (r.status >= 200 && r.status < 300) return resolve(d);
+          reject(new Error(d.erro || ('HC respondeu HTTP ' + r.status)));
+        },
+        onerror: () => reject(new Error('Sem conexão com o HC (' + cfg.hcUrl + ').')),
+        ontimeout: () => reject(new Error('HC não respondeu em 30 s.')),
+      });
+    });
+  }
+  let verif = null; // último resultado da verificação (mostrado no painel)
+  async function verificarTurno() {
+    if (busy) return; busy = true;
+    try {
+      hcMsg = 'Pedindo ao HC a lista do turno…'; mostrarStatus();
+      const q = `/api/fclm/turno-atual?fc=${encodeURIComponent(cfg.hcFc)}${cfg.hcTurno ? '&turno=' + encodeURIComponent(cfg.hcTurno) : ''}`;
+      const lista = await hcRequest('GET', q);
+      const colabs = lista.colaboradores || [];
+      const range = lastHoursRange(14);
+      const res = await pool(colabs, async (c) => {
+        const td = await loadSegments(c.login, range);
+        const fs = td.segs.filter((x) => x.type === 'function');
+        const ck = td.segs.filter((x) => x.type === 'clock');
+        const last = fs[fs.length - 1];
+        const lastClock = ck[ck.length - 1];
+        return {
+          hc_id: c.hc_id, login: c.login, presente: fs.length > 0 || ck.length > 0,
+          no_relogio: !!(lastClock && /on-clock/.test(lastClock.cls)),
+          setor: last ? (SEC_BY_NAME[last.proc] || 'Indireto / Suporte') : '', processo: last ? last.proc : '', funcao: last ? last.fn : '', ultimo_fim: last ? last.end : '',
+        };
+      }, (d, n) => { hcMsg = `Verificando ${lista.turno} no FCLM… ${d}/${n} logins`; mostrarStatus(); });
+      const resultados = res.map((r, i) => (r && r.error) ? { hc_id: colabs[i].hc_id, login: colabs[i].login, presente: false, erro: r.error } : r);
+      const ok = await hcRequest('POST', '/api/fclm/verificacao', { fc: cfg.hcFc, turno: lista.turno, resultados });
+      verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados, semLogin: lista.sem_login || [], at: new Date() };
+      hcMsg = `<span class="ok">HC: ${esc(ok.mensagem)}</span>`;
+      renderVerif();
+    } catch (e) { hcMsg = `<span class="bad">Verificação: ${esc(e.message)}</span>`; }
+    finally { busy = false; mostrarStatus(); }
+  }
+  function renderVerif() {
+    if (!verif) return;
+    const byId = {}; verif.colabs.forEach((c) => { byId[c.hc_id] = c; });
+    const faltas = verif.resultados.filter((r) => !r.presente && !r.erro);
+    const erros = verif.resultados.filter((r) => r.erro);
+    const linha = (r) => { const c = byId[r.hc_id] || {}; return `<div class="p"><span class="n" title="${esc(c.area)}">${esc(c.nome)} · ${esc(r.login)}</span><span class="r">${esc(c.area)}</span></div>`; };
+    let h = `<div class="col" id="fps-verif"><h3 style="background:#0b6b3a"><span>Verificação ${esc(verif.turno)} (${fHM(verif.at)})</span><span>${verif.resultados.length - faltas.length - erros.length}/${verif.resultados.length}</span></h3>`;
+    h += `<div class="proc" style="font-weight:400">Turno: ${esc(verif.fonte)}. Sem atividade no FCLM nas últimas 14 h = possível falta (ou login diferente no FCLM).</div>`;
+    h += `<div class="proc"><span>Sem atividade no FCLM</span><span>${faltas.length}</span></div>` + faltas.map(linha).join('');
+    if (erros.length) h += `<div class="proc"><span>Erro na consulta (não conta como falta)</span><span>${erros.length}</span></div>` + erros.map(linha).join('');
+    if (verif.semLogin.length) h += `<div class="proc"><span>Sem login no HC (não verificados)</span><span>${verif.semLogin.length}</span></div><div class="proc" style="font-weight:400">${verif.semLogin.map(esc).join('<br>')}</div>`;
+    h += '</div>';
+    const old = P.querySelector('#fps-verif'); if (old) old.remove();
+    $('#fps-cols').insertAdjacentHTML('afterbegin', h);
+  }
+
+  // ===========================================================================
   // UI
   // ===========================================================================
   const CSS = `
@@ -239,21 +308,24 @@
     <button id="fps-go">Atualizar</button>
     <span class="hc">HC <select id="fps-hcfc">${HC_FCS.map((f) => `<option>${f}</option>`).join('')}</select>
       <label title="Envia ao HC a cada atualização"><input type="checkbox" id="fps-hcauto"> auto</label>
-      <button id="fps-hcsend">Enviar ao HC</button><button id="fps-hckey">Chave HC</button></span>
+      <button id="fps-hcsend">Enviar ao HC</button><button id="fps-hckey">Chave HC</button>
+      Turno <select id="fps-hcturno"><option value="">auto</option><option>BLUE DAY</option><option>BLUE NIGHT</option><option>RED DAY</option><option>RED NIGHT</option></select>
+      <button id="fps-verif-btn" title="O HC manda os logins do turno e o script consulta cada um no FCLM">Verificar turno (HC)</button></span>
     <button id="fps-x">✕ Fechar</button></header>
     <div class="st" id="fps-st">Clique em Atualizar.</div>
     <div class="body"><div class="cols" id="fps-cols"></div><div class="det" id="fps-det"></div></div>`;
   document.body.appendChild(P);
   const $ = (s) => P.querySelector(s);
   $('#fps-wh').value = cfg.wh; $('#fps-pres').value = String(cfg.presMin); $('#fps-rate').value = String(cfg.rateMin); $('#fps-ref').value = String(cfg.refreshMin);
-  $('#fps-hcfc').value = cfg.hcFc; $('#fps-hcauto').checked = !!cfg.hcAuto;
+  $('#fps-hcfc').value = cfg.hcFc; $('#fps-hcauto').checked = !!cfg.hcAuto; $('#fps-hcturno').value = cfg.hcTurno || '';
 
   let state = null, busy = false, timer = null, selId = null, hcMsg = '';
   btn.onclick = () => { P.style.display = 'flex'; if (!state) refresh(); };
   $('#fps-x').onclick = () => { P.style.display = 'none'; };
   $('#fps-go').onclick = () => { readCfg(); refresh(); };
   $('#fps-q').oninput = render;
-  ['#fps-wh', '#fps-pres', '#fps-rate', '#fps-ref', '#fps-hcfc', '#fps-hcauto'].forEach((s) => { $(s).onchange = () => { readCfg(); schedule(); }; });
+  $('#fps-verif-btn').onclick = () => { readCfg(); P.style.display = 'flex'; verificarTurno(); };
+  ['#fps-wh', '#fps-pres', '#fps-rate', '#fps-ref', '#fps-hcfc', '#fps-hcauto', '#fps-hcturno'].forEach((s) => { $(s).onchange = () => { readCfg(); schedule(); }; });
   $('#fps-hckey').onclick = () => {
     const k = prompt('Chave OPCIONAL da aplicação "fclm-presenca" (só precisa se o HC estiver exigindo chave). Deixe vazio para apagar:', '');
     if (k === null) return;
@@ -265,7 +337,7 @@
 
   function readCfg() {
     cfg.wh = ($('#fps-wh').value || 'CNF2').trim().toUpperCase(); cfg.presMin = +$('#fps-pres').value; cfg.rateMin = +$('#fps-rate').value; cfg.refreshMin = +$('#fps-ref').value;
-    cfg.hcFc = $('#fps-hcfc').value; cfg.hcAuto = $('#fps-hcauto').checked; saveCfg();
+    cfg.hcFc = $('#fps-hcfc').value; cfg.hcAuto = $('#fps-hcauto').checked; cfg.hcTurno = $('#fps-hcturno').value; saveCfg();
   }
   function schedule() { if (timer) clearInterval(timer); if (cfg.refreshMin > 0) timer = setInterval(() => { if (P.style.display === 'flex') refresh(); }, cfg.refreshMin * 60000); }
   const setSt = (h) => { $('#fps-st').innerHTML = h; };
@@ -335,6 +407,7 @@
     if (state.errs.length) h += `<div class="col"><h3 style="background:#c40000"><span>Erros</span><span>${state.errs.length}</span></h3><div class="proc" style="font-weight:400">${state.errs.map(esc).join('<br>')}</div></div>`;
     $('#fps-cols').innerHTML = h || '<div>Ninguém presente na janela.</div>';
     P.querySelectorAll('.p').forEach((el) => { el.onclick = () => { selId = el.dataset.id; render(); showDetail(selId); }; });
+    renderVerif();
   }
 
   async function showDetail(id) {

@@ -412,8 +412,9 @@ def _migrate_operadores_table():
     # os models ja tenham sido importados (ver bloco de imports em create_app).
     db.metadatas["GIG2"].create_all(bind=db.engines["GIG2"])
     from sqlalchemy import inspect as sa_inspect
-    tem_fclm = "fclm_presenca_snapshots" in sa_inspect(db.engines["GIG2"]).get_table_names()
-    print(f"[MIGRATION:GIG2] Tabela fclm_presenca_snapshots (auditoria FCLM no Tree): {'ok' if tem_fclm else 'NAO CRIADA'}.")
+    tabelas_gig2 = set(sa_inspect(db.engines["GIG2"]).get_table_names())
+    for tabela in ("fclm_presenca_snapshots", "fclm_verificacoes_turno"):
+        print(f"[MIGRATION:GIG2] Tabela {tabela} (auditoria FCLM no Tree): {'ok' if tabela in tabelas_gig2 else 'NAO CRIADA'}.")
     with db.engines["GIG2"].begin() as conn:
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_hcview BOOLEAN DEFAULT FALSE"))
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_level_hcview VARCHAR(20)"))
@@ -541,7 +542,7 @@ def create_app():
             LPTreinamento, LPRequisitoProcesso, LPConclusao, LPSessao,
             LPParticipante, LPRampupPlano, LPTicketAcompanhamento,
         )
-        from models.fclm_presenca import FCLMPresencaSnapshot  # noqa: F401
+        from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno  # noqa: F401
 
         _bootstrap_databases(app)
 

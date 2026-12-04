@@ -11,9 +11,20 @@ from datetime import datetime, timedelta
 from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
 
+from sqlalchemy import select
+
 from models import db, get_current_fc
-from models.fclm_presenca import FCLMPresencaSnapshot, auditar_presenca
+from models.fclm_presenca import (
+    STATUS_ESPERADOS_NO_TURNO,
+    FCLMPresencaSnapshot,
+    FCLMVerificacaoTurno,
+    auditar_presenca,
+    turno_mais_presente,
+)
 from models.hc_gig2 import HCGig2
+
+TURNOS_OPERACIONAIS = ["BLUE DAY", "BLUE NIGHT", "RED DAY", "RED NIGHT"]
+VERIFICACAO_VALIDA_HORAS = 14
 
 fclm_bp = Blueprint("fclm", __name__)
 
@@ -96,6 +107,140 @@ def receber_presenca_fclm():
     return jsonify({"mensagem": f"{len(pessoas)} presença(s) recebida(s) para {fc}.", "total": len(pessoas)}), 201
 
 
+def _idade_min(quando):
+    return int((datetime.utcnow() - quando) / timedelta(minutes=1))
+
+
+def _ultima_verificacao(fc, turno):
+    """Última verificação por login desse turno, se ainda for do turno corrente
+    (até VERIFICACAO_VALIDA_HORAS atrás)."""
+    if not turno:
+        return None
+    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
+    return (
+        FCLMVerificacaoTurno.query.filter_by(fc=fc, turno=turno)
+        .filter(FCLMVerificacaoTurno.coletado_em >= limite)
+        .order_by(FCLMVerificacaoTurno.coletado_em.desc(), FCLMVerificacaoTurno.id.desc())
+        .first()
+    )
+
+
+def _colaboradores_da_fc(fc):
+    """HCGig2 da FC pedida pelo userscript, sem depender da FC da sessão do
+    navegador (FCRoutingSession aceita bind explícito)."""
+    return db.session.execute(
+        select(HCGig2).where(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)),
+        bind_arguments={"bind": db.engines[fc]},
+    ).scalars().all()
+
+
+@fclm_bp.route("/api/fclm/turno-atual", methods=["GET"])
+@login_required
+def turno_atual_para_fclm():
+    """Lista de logins do turno corrente que o userscript vai consultar no FCLM.
+    Exige sessão do HC no mesmo navegador (o GM_xmlhttpRequest manda o cookie):
+    a lista tem nomes e logins, não pode ficar aberta como o envio do retrato."""
+    if not current_user.can_lc_tree:
+        return jsonify({"erro": "Seu nível de acesso no HC não permite a auditoria do Tree."}), 403
+    fc = (request.args.get("fc") or "").strip().upper()
+    if fc not in current_app.config["FC_DATABASES"] or fc not in db.engines:
+        return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
+
+    colaboradores = _colaboradores_da_fc(fc)
+    turno = (request.args.get("turno") or "").strip().upper()
+    fonte = "escolhido no script"
+    if turno not in TURNOS_OPERACIONAIS:
+        turno, fonte = None, ""
+        snap = (
+            FCLMPresencaSnapshot.query.filter_by(fc=fc)
+            .filter(FCLMPresencaSnapshot.coletado_em >= datetime.utcnow() - timedelta(minutes=90))
+            .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
+            .first()
+        )
+        if snap is not None:
+            turno = turno_mais_presente(colaboradores, snap.pessoas())
+            fonte = "turno com mais presentes no último retrato do FCLM"
+    if not turno:
+        return jsonify({
+            "erro": "Não deu para descobrir o turno atual: escolha o turno no script (ou envie um retrato antes).",
+            "turnos": TURNOS_OPERACIONAIS,
+        }), 409
+
+    # DAY inclui o ADM (horário comercial).
+    turnos_lista = {turno} | ({"ADM"} if turno.endswith("DAY") else set())
+    lista = [
+        {"hc_id": c.id, "login": (c.login or "").strip(), "nome": c.nome_completo, "area": c.area or "", "turno": c.turno or "", "status": c.status}
+        for c in colaboradores
+        if (c.turno or "").strip().upper() in turnos_lista and c.status in STATUS_ESPERADOS_NO_TURNO
+    ]
+    return jsonify({
+        "fc": fc,
+        "turno": turno,
+        "turno_fonte": fonte,
+        "turnos": TURNOS_OPERACIONAIS,
+        "colaboradores": [c for c in lista if c["login"]],
+        "sem_login": [c["nome"] for c in lista if not c["login"]],
+    })
+
+
+@fclm_bp.route("/api/fclm/verificacao", methods=["POST"])
+@login_required
+def receber_verificacao_fclm():
+    if not current_user.can_lc_tree:
+        return jsonify({"erro": "Seu nível de acesso no HC não permite a auditoria do Tree."}), 403
+    data = request.get_json(silent=True) or {}
+    fc = str(data.get("fc") or "").strip().upper()
+    turno = str(data.get("turno") or "").strip().upper()
+    if fc not in current_app.config["FC_DATABASES"]:
+        return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
+    if turno not in TURNOS_OPERACIONAIS:
+        return jsonify({"erro": f"Turno inválido: {turno or '(vazio)'}."}), 400
+    brutos = data.get("resultados") or []
+    if len(brutos) > MAX_PESSOAS_POR_ENVIO:
+        return jsonify({"erro": f"Envio grande demais (máximo {MAX_PESSOAS_POR_ENVIO})."}), 413
+
+    resultados = []
+    for r in brutos:
+        if not isinstance(r, dict):
+            continue
+        try:
+            hc_id = int(r.get("hc_id"))
+        except (TypeError, ValueError):
+            continue
+        resultados.append({
+            "hc_id": hc_id,
+            "login": str(r.get("login") or "")[:50],
+            "presente": bool(r.get("presente")),
+            "no_relogio": bool(r.get("no_relogio")),
+            "setor": str(r.get("setor") or "")[:40],
+            "processo": str(r.get("processo") or "")[:100],
+            "funcao": str(r.get("funcao") or "")[:100],
+            "ultimo_fim": str(r.get("ultimo_fim") or "")[:40],
+            "erro": str(r.get("erro") or "")[:200],
+        })
+
+    db.session.add(FCLMVerificacaoTurno(
+        fc=fc, turno=turno, enviado_por=current_user.login, total=len(resultados),
+        resultados_json=json.dumps(resultados, ensure_ascii=False),
+    ))
+    db.session.flush()
+    antigos = (
+        FCLMVerificacaoTurno.query.filter_by(fc=fc)
+        .order_by(FCLMVerificacaoTurno.coletado_em.desc(), FCLMVerificacaoTurno.id.desc())
+        .offset(SNAPSHOTS_GUARDADOS_POR_FC)
+        .all()
+    )
+    for velho in antigos:
+        db.session.delete(velho)
+    db.session.commit()
+    presentes = sum(1 for r in resultados if r["presente"] and not r["erro"])
+    return jsonify({
+        "mensagem": f"Verificação de {turno} recebida: {presentes} de {len(resultados)} login(s) com atividade no FCLM.",
+        "presentes": presentes,
+        "total": len(resultados),
+    }), 201
+
+
 @fclm_bp.route("/api/hc/tree/auditoria-fclm", methods=["GET"])
 @login_required
 def auditoria_fclm_tree():
@@ -109,20 +254,35 @@ def auditoria_fclm_tree():
         .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
         .first()
     )
-    if snap is None:
+    verif = _ultima_verificacao(fc, turno)
+    if snap is None and verif is None:
         return jsonify({"disponivel": False, "fc": fc})
 
     colaboradores = HCGig2.query.filter(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)).all()
-    resultado = auditar_presenca(colaboradores, snap.pessoas(), turno)
-    idade_min = int((datetime.utcnow() - snap.coletado_em) / timedelta(minutes=1))
+    resultado = auditar_presenca(
+        colaboradores, snap.pessoas() if snap else [], turno,
+        verificacao=verif.resultados() if verif else None,
+    )
+    referencia = snap.coletado_em if snap else verif.coletado_em
+    verif_info = None
+    if verif is not None:
+        res = verif.resultados()
+        verif_info = {
+            "coletado_em": verif.coletado_em.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "idade_min": _idade_min(verif.coletado_em),
+            "total": verif.total,
+            "presentes": sum(1 for r in res if r.get("presente") and not r.get("erro")),
+            "erros": sum(1 for r in res if r.get("erro")),
+        }
     return jsonify({
         "disponivel": True,
         "fc": fc,
         "turno": turno,
-        "coletado_em": snap.coletado_em.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "idade_min": idade_min,
-        "janela": snap.janela or "",
-        "total_fclm": snap.total,
+        "coletado_em": referencia.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "idade_min": _idade_min(referencia),
+        "janela": (snap.janela if snap else "") or "",
+        "total_fclm": snap.total if snap else 0,
+        "verificacao": verif_info,
         "casados": resultado["casados"],
         "por_id": {str(k): v for k, v in resultado["por_id"].items()},
         "faltas": resultado["faltas"],

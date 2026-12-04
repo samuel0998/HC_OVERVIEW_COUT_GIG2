@@ -11,7 +11,7 @@ from flask import Flask
 
 from models import db
 from models.central_auth import Aplicacao, ChaveAplicacao, calcular_hash_segredo
-from models.fclm_presenca import FCLMPresencaSnapshot, auditar_presenca, tokens_nome
+from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, auditar_presenca, tokens_nome
 from models.hc_gig2 import HCGig2
 from routes.fclm_presenca import fclm_bp
 
@@ -86,7 +86,7 @@ class AuditoriaEndpointTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (Aplicacao, ChaveAplicacao, FCLMPresencaSnapshot, HCGig2):
+        for model in (Aplicacao, ChaveAplicacao, FCLMPresencaSnapshot, FCLMVerificacaoTurno, HCGig2):
             model.__table__.create(bind=db.engines["GIG2"])
         app_fclm = Aplicacao(slug="fclm-presenca", nome="FCLM Presença")
         outra = Aplicacao(slug="outra-app", nome="Outra")
@@ -147,6 +147,67 @@ class AuditoriaEndpointTest(unittest.TestCase):
     def test_sem_retrato_avisa_indisponivel(self):
         dados = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
         self.assertFalse(dados["disponivel"])
+
+    # ── Verificação login a login do turno ──────────────────────────
+
+    def _add_turno(self):
+        db.session.add_all([
+            HCGig2(nome_completo="Ana Red", login="anared", cargo="Associado", area="OUTBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Beto Red", login="betored", cargo="Associado", area="INBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Caio Red", login="caiored", cargo="Associado", area="INBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Sem Login Red", cargo="Associado", area="INBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Dani Adm", login="daniadm", cargo="Associado", area="ADM", turno="ADM", status="OPERACIONAL"),
+            HCGig2(nome_completo="Edu Ferias", login="eduferias", cargo="Associado", area="INBOUND", turno="RED DAY", status="Férias"),
+        ])
+        db.session.commit()
+        return {c.login: c.id for c in HCGig2.query.all() if c.login}
+
+    def test_turno_atual_com_turno_escolhido_lista_logins_do_turno(self):
+        self._add_turno()
+        dados = self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").get_json()
+        self.assertEqual(dados["turno"], "RED DAY")
+        self.assertEqual(sorted(c["login"] for c in dados["colaboradores"]), ["anared", "betored", "caiored", "daniadm"])
+        self.assertEqual(dados["sem_login"], ["Sem Login Red"])
+
+    def test_turno_atual_descobre_pelo_retrato_ou_pede_para_escolher(self):
+        self._add_turno()
+        self.assertEqual(self.client.get("/api/fclm/turno-atual?fc=GIG2").status_code, 409)
+        self.client.post("/api/fclm/presenca", json={"fc": "GIG2", "pessoas": [
+            {"nome": "RED,Ana", "setor": "Outbound"}, {"nome": "RED,Beto", "setor": "Inbound"},
+            {"nome": "SILVA,Joao Pedro", "setor": "Inbound"},
+        ]})
+        dados = self.client.get("/api/fclm/turno-atual?fc=GIG2").get_json()
+        self.assertEqual(dados["turno"], "RED DAY")
+
+    def test_turno_atual_exige_permissao_do_tree(self):
+        self.user.can_lc_tree = False
+        self.assertEqual(self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").status_code, 403)
+
+    def test_verificacao_por_login_vale_mais_que_o_nome(self):
+        ids = self._add_turno()
+        r = self.client.post("/api/fclm/verificacao", json={"fc": "GIG2", "turno": "RED DAY", "resultados": [
+            {"hc_id": ids["anared"], "login": "anared", "presente": True, "setor": "Inbound", "processo": "Stow to Prime"},
+            {"hc_id": ids["betored"], "login": "betored", "presente": False},
+            {"hc_id": ids["caiored"], "login": "caiored", "presente": False, "erro": "NetworkError"},
+        ]})
+        self.assertEqual(r.status_code, 201, r.get_json())
+        dados = self.client.get("/api/hc/tree/auditoria-fclm?turno=RED DAY").get_json()
+        self.assertTrue(dados["disponivel"])  # só a verificação já basta
+        faltas = {f["nome_completo"]: f["fonte"] for f in dados["faltas"]}
+        # Ana tem atividade pelo login (não é falta mesmo sem retrato); Beto é falta confirmada;
+        # Caio deu erro na consulta e cai no nome (sem retrato = falta só pelo nome).
+        self.assertNotIn("Ana Red", faltas)
+        self.assertEqual(faltas["Beto Red"], "login")
+        self.assertEqual(faltas["Caio Red"], "nome")
+        # Ana é de OUTBOUND e o FCLM mostra Inbound: LS detectado.
+        self.assertEqual([p["nome_completo"] for p in dados["ls_detectados"]], ["Ana Red"])
+        self.assertEqual(dados["verificacao"]["presentes"], 1)
+        self.assertEqual(dados["verificacao"]["erros"], 1)
+        self.assertEqual({c.status for c in HCGig2.query.filter_by(turno="RED DAY").all()}, {"OPERACIONAL", "Férias"})
+
+    def test_verificacao_recusa_turno_invalido(self):
+        r = self.client.post("/api/fclm/verificacao", json={"fc": "GIG2", "turno": "XPTO", "resultados": []})
+        self.assertEqual(r.status_code, 400)
 
     def test_guarda_so_os_ultimos_retratos(self):
         with patch("routes.fclm_presenca.SNAPSHOTS_GUARDADOS_POR_FC", 2):

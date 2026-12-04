@@ -89,7 +89,11 @@ function auditoriaDe(item) {
 function auditoriaCardHtml(item) {
     const a = auditoriaDe(item);
     if (!a) return '';
-    if (!a.presente) return '<div class="fclm-linha fclm-falta">Falta (FCLM): não aparece presente</div>';
+    if (!a.presente) {
+        return a.fonte === 'login'
+            ? '<div class="fclm-linha fclm-falta">Falta (FCLM): login sem atividade nas últimas 14 h</div>'
+            : '<div class="fclm-linha fclm-falta">Falta (FCLM): nome não aparece no retrato · rode "Verificar turno" para confirmar pelo login</div>';
+    }
     const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
     const uph = (typeof a.uph === 'number' && a.uph > 0) ? ` · ${a.uph.toFixed(1)} UPH` : '';
     let html = `<div class="fclm-linha">FCLM: ${escFclm(a.setor_fclm || '—')}${proc ? ' · ' + proc : ''}${uph}</div>`;
@@ -136,8 +140,12 @@ function renderizarPainelAuditoria() {
     });
     const quando = new Date(auditoria.coletado_em);
     const velho = auditoria.idade_min > 30;
-    info.innerHTML = `Retrato do FCLM de <strong>${quando.toLocaleString('pt-BR')}</strong> (há ${auditoria.idade_min} min${velho ? ' · <span style="color:#c40000;">desatualizado</span>' : ''}) · ${escFclm(auditoria.janela)}`;
-    const pessoa = (p) => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login || '')} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}</li>`;
+    const v = auditoria.verificacao;
+    info.innerHTML = `Retrato do FCLM de <strong>${quando.toLocaleString('pt-BR')}</strong> (há ${auditoria.idade_min} min${velho ? ' · <span style="color:#c40000;">desatualizado</span>' : ''}) · ${escFclm(auditoria.janela)}`
+        + (v
+            ? `<br>Verificação por login de ${escFclm(auditoria.turno)}: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.erros ? ` · ${v.erros} consulta(s) com erro (não contam como falta)` : ''}`
+            : `<br>Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas abaixo vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.`);
+    const pessoa = (p) => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login || '')} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}${p.fonte === 'login' ? ' · <em>confirmado pelo login</em>' : ' · <em>só pelo nome</em>'}</li>`;
     painel.innerHTML = `
         <div class="fclm-kpis">
             <div><span>Presentes no FCLM</span><strong>${auditoria.total_fclm}</strong></div>

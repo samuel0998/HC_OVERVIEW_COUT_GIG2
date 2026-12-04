@@ -47,6 +47,46 @@ class FCLMPresencaSnapshot(db.Model):
         return [p for p in dados if isinstance(p, dict)]
 
 
+class FCLMVerificacaoTurno(db.Model):
+    """Resultado da verificação login a login: o HC manda ao userscript os
+    logins do turno, o userscript consulta cada um no FCLM (Time Details) e
+    devolve aqui. Mais confiável que casar pelo nome do retrato geral."""
+
+    __bind_key__ = "GIG2"
+    __tablename__ = "fclm_verificacoes_turno"
+    __table_args__ = {"extend_existing": True}
+
+    id = db.Column(db.Integer, primary_key=True)
+    fc = db.Column(db.String(20), nullable=False, index=True)
+    turno = db.Column(db.String(30), nullable=False, index=True)
+    coletado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+    enviado_por = db.Column(db.String(100), nullable=True)
+    total = db.Column(db.Integer, nullable=False, default=0)
+    resultados_json = db.Column(db.Text, nullable=False, default="[]")
+
+    def resultados(self):
+        try:
+            dados = json.loads(self.resultados_json or "[]")
+        except ValueError:
+            return []
+        return [r for r in dados if isinstance(r, dict)]
+
+
+def turno_mais_presente(colaboradores, pessoas_fclm):
+    """Turno (BLUE/RED DAY/NIGHT) com mais gente casada no retrato do FCLM.
+    O HC não sabe qual escala trabalha hoje; o retrato ao vivo diz."""
+    contagem = {}
+    resultado = auditar_presenca(colaboradores, pessoas_fclm, "")
+    turnos = {c.id: (c.turno or "").strip().upper() for c in colaboradores}
+    for id_hc, overlay in resultado["por_id"].items():
+        turno = turnos.get(id_hc, "")
+        if overlay.get("presente") and turno and turno != "ADM":
+            contagem[turno] = contagem.get(turno, 0) + 1
+    if not contagem:
+        return None
+    return max(contagem.items(), key=lambda kv: kv[1])[0]
+
+
 # ── Cruzamento FCLM x HC ─────────────────────────────────────────────
 
 def tokens_nome(nome):
@@ -66,8 +106,12 @@ def _casar_por_nome(tokens_fclm, candidatos):
     return achados[0] if len(achados) == 1 else None
 
 
-def auditar_presenca(colaboradores, pessoas_fclm, turno):
+def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
     """Compara o HC (todos os colaboradores ativos do FC) com o retrato do FCLM.
+
+    verificacao: resultados da consulta login a login do turno (ver
+    FCLMVerificacaoTurno). Quando um colaborador foi verificado pelo login,
+    vale o resultado dele; senão cai no casamento pelo nome do retrato.
 
     Devolve, sem alterar nada no banco:
       - por_id: {id_hc: overlay pro card do Tree}
@@ -97,18 +141,45 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno):
             continue
         casados[alvo.id] = p
 
+    # Verificação por login: só conta quem foi consultado sem erro de rede.
+    verificados = {}
+    for r in verificacao or []:
+        try:
+            id_hc = int(r.get("hc_id"))
+        except (TypeError, ValueError):
+            continue
+        if r.get("erro"):
+            continue
+        verificados[id_hc] = r
+
     turno = (turno or "").strip().upper()
     por_id, faltas, ls_detectados, outro_turno = {}, [], [], []
     for c in colaboradores:
         turno_hc = (c.turno or "").strip().upper()
         no_turno = turno_hc in (turno, "ADM")
-        p = casados.get(c.id)
         area_hc = (c.area or "").strip().upper()
+        fonte = "nome"
+        p = casados.get(c.id)
+
+        v = verificados.get(c.id)
+        if v is not None:
+            fonte = "login"
+            # Login com atividade no FCLM vale mais que o nome do retrato geral.
+            p = None
+            if v.get("presente"):
+                p = {
+                    "setor": v.get("setor") or "",
+                    "processo": v.get("processo") or "",
+                    "funcao": v.get("funcao") or "",
+                    "uph": None,
+                    "ultimo_fim": v.get("ultimo_fim") or "",
+                }
+                casados.setdefault(c.id, p)
 
         if p is None:
             if no_turno and c.status in STATUS_ESPERADOS_NO_TURNO:
-                por_id[c.id] = {"presente": False}
-                faltas.append(_resumo_hc(c))
+                por_id[c.id] = {"presente": False, "fonte": fonte}
+                faltas.append({**_resumo_hc(c), "fonte": fonte})
             continue
 
         setor = str(p.get("setor") or "")
@@ -122,6 +193,8 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno):
             "uph": p.get("uph"),
             "ls_detectado": False,
             "ls_registrado": c.status == "LS",
+            "fonte": fonte,
+            "ultimo_fim": p.get("ultimo_fim") or "",
         }
         if area_fclm and area_hc in AREAS_COMPARAVEIS and area_fclm != area_hc:
             overlay["ls_detectado"] = True
