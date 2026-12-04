@@ -174,6 +174,21 @@ class DesarquivamentoProgramadoTest(unittest.TestCase):
         # LS: prazo = work_date. Entrada do turno BLUE NIGHT = 20:00 -> sugestão = 19:00.
         self.assertEqual(item["desarquivar_sugestao"], "2026-11-10T19:00")
 
+    def test_sugestao_usa_dia_da_solicitacao_e_nao_o_prazo(self):
+        """Fora de LS/LT o prazo vem antes da data solicitada; a sugestão tem
+        que ficar no dia da solicitação, 1h antes da entrada do turno."""
+        db.session.add(HCTurnoConfig(turno="BLUE NIGHT", hora_reset="19:00"))
+        db.session.commit()
+        self._criar_ticket_arquivado(
+            premise_id=7012, premise_type="ON",
+            setor="OUTBOUND", escala="BLUE", turno="NIGHT",
+            work_date=date(2026, 12, 4),
+        )
+        response = self.client.get("/api/hc/tickets-pendentes?arquivados=1")
+        item = next(t for t in response.get_json()["tickets"] if t["premise_id"] == 7012)
+        self.assertNotEqual(item["prazo"], "2026-12-04")  # garante que o caso cobre prazo != data solicitada
+        self.assertEqual(item["desarquivar_sugestao"], "2026-12-04T18:00")
+
     def test_sugestao_fica_nula_sem_turno_reconhecivel(self):
         ticket = self._criar_ticket_arquivado(premise_id=7011, setor="OUTBOUND", escala="", turno="")
         response = self.client.get("/api/hc/tickets-pendentes?arquivados=1")

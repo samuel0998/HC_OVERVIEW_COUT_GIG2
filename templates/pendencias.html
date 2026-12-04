@@ -218,7 +218,7 @@ async function migrarPortalTickets() {
         {% if current_user.is_admin %}Nível EXPERT: acompanhamento de todos os tickets em aberto.
         {% else %}Exibindo apenas os tickets sob sua responsabilidade.{% endif %}
         {% if current_user.is_hard_expert %}<br><strong>Planning:</strong> use <code>–</code> para arquivar (some para o owner), <code>✕</code> para cancelar (exclui o ticket) e, num ticket arquivado, programe dia/hora pra ele voltar sozinho a ficar ativo pro shift
-            (sugestão pré-preenchida: 1h antes da entrada do turno, no dia em que o prazo termina).{% endif %}
+            (sugestão pré-preenchida: 1h antes da entrada do turno, no dia da solicitação).{% endif %}
     </p>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <input type="search" id="ticket-busca" placeholder="Buscar por ticket ID, responsável, colaborador, setor..." autocomplete="off"

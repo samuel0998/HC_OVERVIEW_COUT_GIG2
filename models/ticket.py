@@ -273,11 +273,14 @@ class Ticket(db.Model):
     def desarquivamento_sugerido(self):
         """Sugestão padrão pra 'Programar desarquivamento': 1h antes do
         horário de entrada do turno do ticket (Configuração de Shifts, em
-        Usuários), no dia em que o prazo termina. É só uma sugestão pra
-        pré-preencher o campo - Planning pode sempre trocar antes de
-        confirmar. Devolve datetime local (sem timezone) ou None quando não
-        dá pra calcular (sem prazo ou sem turno reconhecido)."""
-        if not self.prazo:
+        Usuários), no DIA DA SOLICITAÇÃO (work_date). Não usar o prazo: fora
+        de LS/LT ele vem dias antes da data solicitada e a sugestão caía no
+        passado. É só uma sugestão pra pré-preencher o campo - Planning pode
+        sempre trocar antes de confirmar. Devolve datetime local (sem
+        timezone) ou None quando não dá pra calcular (sem data ou sem turno
+        reconhecido)."""
+        dia = self.work_date or self.prazo
+        if not dia:
             return None
         hora_texto = self._hora_turno_destino()
         if not hora_texto:
@@ -286,7 +289,7 @@ class Ticket(db.Model):
             hora, minuto = [int(parte) for parte in hora_texto.split(":", 1)]
         except (AttributeError, TypeError, ValueError):
             hora, minuto = 7, 0
-        entrada_turno = datetime.combine(self.prazo, datetime.min.time()).replace(hour=hora, minute=minuto)
+        entrada_turno = datetime.combine(dia, datetime.min.time()).replace(hour=hora, minute=minuto)
         return entrada_turno - timedelta(hours=1)
 
     @property
