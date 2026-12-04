@@ -1,12 +1,15 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.3.0
+// @version      1.4.0
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
+// @match        https://*.hcoverviewcout.online/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
 // @connect      hcoverviewcout.online
 // @updateURL    https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
 // @downloadURL  https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
@@ -15,6 +18,36 @@
 
 (function () {
   'use strict';
+
+  // ===========================================================================
+  // PONTE NA ABA DO HC: o navegador (ex.: Firefox) pode não mandar o cookie do
+  // HC numa chamada feita a partir do FCLM. Esta parte roda na aba do HC já
+  // logada: recebe o pedido pelo armazenamento do Tampermonkey (compartilhado
+  // entre abas), chama a API do HC com a sessão dela e devolve a resposta.
+  // ===========================================================================
+  if (/\.hcoverviewcout\.online$/i.test(location.hostname)) {
+    GM_addValueChangeListener('fclmPonte_req', async (_k, _old, req, remote) => {
+      if (!remote || !req || !req.id) return;
+      // Só a API da auditoria FCLM passa pela ponte.
+      if (!/^\/api\/fclm\//.test(String(req.path || ''))) return;
+      // Várias abas do HC abertas: espera um pouco e só atende se nenhuma outra atendeu.
+      await new Promise((r) => setTimeout(r, Math.random() * 400));
+      if ((GM_getValue('fclmPonte_atendido', '') || '') === req.id) return;
+      GM_setValue('fclmPonte_atendido', req.id);
+      let res;
+      try {
+        const r = await fetch(req.path, {
+          method: req.method || 'GET', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: req.body ? JSON.stringify(req.body) : undefined,
+        });
+        let data = {}; try { data = await r.json(); } catch (e) { /* sem JSON */ }
+        res = { id: req.id, status: r.status, data };
+      } catch (e) { res = { id: req.id, status: 0, data: { erro: e.message } }; }
+      GM_setValue('fclmPonte_res', res);
+    });
+    return;
+  }
 
   // ===========================================================================
   // CONFIG
@@ -203,20 +236,39 @@
   // consulta cada um no Time Details e devolve quem teve atividade.
   // Usa a sessão do HC deste navegador (precisa estar logado no HC).
   // ===========================================================================
-  function hcRequest(method, path, body) {
-    return new Promise((resolve, reject) => {
+  // 1º tenta direto; se o HC disser "não logado" (cookie não foi junto), usa a
+  // ponte pela aba do HC aberta e logada neste navegador.
+  async function hcRequest(method, path, body) {
+    const direto = await new Promise((resolve) => {
       GM_xmlhttpRequest({
         method, url: cfg.hcUrl.replace(/\/+$/, '') + path, data: body ? JSON.stringify(body) : undefined,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, timeout: 30000,
-        onload: (r) => {
-          let d = {}; try { d = JSON.parse(r.responseText); } catch (e) { /* resposta sem JSON */ }
-          if (r.status === 401) return reject(new Error('Faça login no HC Overview neste navegador e tente de novo.'));
-          if (r.status >= 200 && r.status < 300) return resolve(d);
-          reject(new Error(d.erro || ('HC respondeu HTTP ' + r.status)));
-        },
-        onerror: () => reject(new Error('Sem conexão com o HC (' + cfg.hcUrl + ').')),
-        ontimeout: () => reject(new Error('HC não respondeu em 30 s.')),
+        onload: (r) => { let d = {}; try { d = JSON.parse(r.responseText); } catch (e) { /* sem JSON */ } resolve({ status: r.status, data: d }); },
+        onerror: () => resolve({ status: 0, data: { erro: 'Sem conexão com o HC (' + cfg.hcUrl + ').' } }),
+        ontimeout: () => resolve({ status: 0, data: { erro: 'HC não respondeu em 30 s.' } }),
       });
+    });
+    const r = (direto.status === 401 || direto.status === 0) ? await hcViaAba(method, path, body) : direto;
+    if (r.status >= 200 && r.status < 300) return r.data;
+    if (r.status === 401) throw new Error('O HC não reconheceu o login. Deixe uma aba do HC Overview aberta e logada e recarregue essa aba (F5) depois de atualizar o script.');
+    throw new Error((r.data && r.data.erro) || ('HC respondeu HTTP ' + r.status));
+  }
+  function hcViaAba(method, path, body) {
+    return new Promise((resolve) => {
+      const id = Date.now() + '-' + Math.random().toString(36).slice(2);
+      let fim = false;
+      const listener = GM_addValueChangeListener('fclmPonte_res', (_k, _old, res) => {
+        if (fim || !res || res.id !== id) return;
+        fim = true; clearTimeout(t);
+        if (typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(listener);
+        resolve(res);
+      });
+      const t = setTimeout(() => {
+        if (fim) return; fim = true;
+        if (typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(listener);
+        resolve({ status: 401, data: {} });
+      }, 25000);
+      GM_setValue('fclmPonte_req', { id, method, path, body: body || null, ts: Date.now() });
     });
   }
   let verif = null; // último resultado da verificação (mostrado no painel)
