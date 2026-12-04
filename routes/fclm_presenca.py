@@ -21,6 +21,9 @@ SNAPSHOTS_GUARDADOS_POR_FC = 48
 STATUS_FORA_DA_AUDITORIA = ("Desligado",)
 
 
+MAX_PESSOAS_POR_ENVIO = 3000
+
+
 def _aplicacao_fclm_autorizada():
     from routes.central import _resolver_chave_aplicacao
 
@@ -33,16 +36,22 @@ def _aplicacao_fclm_autorizada():
 
 @fclm_bp.route("/api/fclm/presenca", methods=["POST", "OPTIONS"])
 def receber_presenca_fclm():
+    """Chave e' OPCIONAL por padrao (pedido do usuario: so' validar o FC).
+    Risco aceito: qualquer um que conheca a URL pode mandar um retrato falso,
+    mas isso so' afeta a auditoria do Tree - nada aqui muda o HC. Para voltar
+    a exigir a chave da aplicacao 'fclm-presenca', defina FCLM_EXIGE_CHAVE=1."""
     if request.method == "OPTIONS":
         return ("", 204)
-    chave = _aplicacao_fclm_autorizada()
-    if chave is None:
+    chave = _aplicacao_fclm_autorizada() if request.headers.get("Authorization") else None
+    if chave is None and current_app.config.get("FCLM_EXIGE_CHAVE"):
         return jsonify({"erro": "Chave inválida para a aplicação fclm-presenca."}), 401
 
     data = request.get_json(silent=True) or {}
     fc = str(data.get("fc") or "").strip().upper()
     if fc not in current_app.config["FC_DATABASES"]:
         return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
+    if len(data.get("pessoas") or []) > MAX_PESSOAS_POR_ENVIO:
+        return jsonify({"erro": f"Envio grande demais (máximo {MAX_PESSOAS_POR_ENVIO} pessoas)."}), 413
 
     pessoas = []
     for p in data.get("pessoas") or []:
@@ -67,7 +76,7 @@ def receber_presenca_fclm():
         fc=fc,
         warehouse=str(data.get("warehouse") or "")[:20],
         janela=str(data.get("janela") or "")[:80],
-        enviado_por=chave.nome,
+        enviado_por=chave.nome if chave else "tampermonkey (sem chave)",
         total=len(pessoas),
         pessoas_json=json.dumps(pessoas, ensure_ascii=False),
     )

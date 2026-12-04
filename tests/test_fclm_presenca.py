@@ -121,10 +121,25 @@ class AuditoriaEndpointTest(unittest.TestCase):
         self.assertEqual({c.status for c in HCGig2.query.all()}, {"OPERACIONAL"})
         self.assertEqual(HCGig2.query.filter_by(nome_completo="Joao Pedro da Silva").one().area, "INBOUND")
 
-    def test_chave_de_outra_aplicacao_ou_invalida_e_recusada(self):
+    def test_sem_chave_aceita_por_padrao(self):
+        r = self.client.post("/api/fclm/presenca", json={"fc": "GIG2", "pessoas": [{"nome": "SILVA,Joao Pedro", "setor": "Inbound"}]})
+        self.assertEqual(r.status_code, 201, r.get_json())
+        self.assertEqual(FCLMPresencaSnapshot.query.one().enviado_por, "tampermonkey (sem chave)")
+        # Chave errada salva no Tampermonkey não atrapalha quando a chave não é exigida.
+        self.assertEqual(self._enviar(segredo="errada").status_code, 201)
+
+    def test_com_chave_exigida_recusa_chave_de_outra_aplicacao_ou_invalida(self):
+        self.client.application.config["FCLM_EXIGE_CHAVE"] = True
         self.assertEqual(self._enviar(segredo="outra").status_code, 401)
         self.assertEqual(self._enviar(segredo="errada").status_code, 401)
+        self.assertEqual(self.client.post("/api/fclm/presenca", json={"fc": "GIG2", "pessoas": []}).status_code, 401)
         self.assertEqual(FCLMPresencaSnapshot.query.count(), 0)
+        self.assertEqual(self._enviar().status_code, 201)
+
+    def test_envio_grande_demais_e_recusado(self):
+        with patch("routes.fclm_presenca.MAX_PESSOAS_POR_ENVIO", 1):
+            r = self.client.post("/api/fclm/presenca", json={"fc": "GIG2", "pessoas": [{"nome": "A B"}, {"nome": "C D"}]})
+        self.assertEqual(r.status_code, 413)
 
     def test_fc_desconhecida_e_recusada(self):
         self.assertEqual(self._enviar(fc="XPTO").status_code, 400)

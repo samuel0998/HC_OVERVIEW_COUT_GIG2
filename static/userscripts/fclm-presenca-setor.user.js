@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.2.0
+// @version      1.2.2
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
 // @connect      hcoverviewcout.online
-// @updateURL    https://hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
-// @downloadURL  https://hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
+// @updateURL    https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
+// @downloadURL  https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -34,8 +34,10 @@
   const whUrl = (location.search.match(/warehouseId=([A-Z0-9]+)/i) || [])[1] || 'CNF2';
   let cfg = Object.assign({
     wh: whUrl, presMin: 30, rateMin: 60, refreshMin: 5,
-    hcUrl: 'https://hcoverviewcout.online', hcFc: HC_FCS.includes(whUrl.toUpperCase()) ? whUrl.toUpperCase() : 'CNF2', hcKey: '', hcAuto: true,
+    hcUrl: 'https://software.hcoverviewcout.online', hcFc: HC_FCS.includes(whUrl.toUpperCase()) ? whUrl.toUpperCase() : 'CNF2', hcKey: '', hcAuto: true,
   }, safe(GM_getValue(LS, null)));
+  // 1.2.0 apontava para o dominio raiz, que nao existe: corrige config ja salva.
+  if (/^https?:\/\/(www\.)?hcoverviewcout\.online\/?$/i.test(cfg.hcUrl || '')) cfg.hcUrl = 'https://software.hcoverviewcout.online';
   function safe(x) { try { return typeof x === 'string' ? JSON.parse(x) : (x || {}); } catch (e) { return {}; } }
   const saveCfg = () => GM_setValue(LS, JSON.stringify(cfg));
 
@@ -171,7 +173,6 @@
   function enviarHC() {
     return new Promise((resolve, reject) => {
       if (!state) return reject(new Error('Atualize a presença antes de enviar.'));
-      if (!cfg.hcKey) return reject(new Error('Defina a chave do HC (botão "Chave HC").'));
       const body = {
         fc: cfg.hcFc, warehouse: cfg.wh, janela: state.wTxt.replace(/<[^>]+>/g, ''),
         pessoas: state.people.map((p) => ({
@@ -181,7 +182,8 @@
       };
       GM_xmlhttpRequest({
         method: 'POST', url: cfg.hcUrl.replace(/\/+$/, '') + '/api/fclm/presenca', data: JSON.stringify(body),
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.hcKey }, timeout: 30000,
+        // Chave opcional: o HC só a exige se FCLM_EXIGE_CHAVE estiver ligado no servidor.
+        headers: Object.assign({ 'Content-Type': 'application/json' }, cfg.hcKey ? { Authorization: 'Bearer ' + cfg.hcKey } : {}), timeout: 30000,
         onload: (r) => {
           let d = {}; try { d = JSON.parse(r.responseText); } catch (e) { /* resposta sem JSON */ }
           if (r.status >= 200 && r.status < 300) resolve(d.mensagem || 'Enviado ao HC.');
@@ -253,7 +255,7 @@
   $('#fps-q').oninput = render;
   ['#fps-wh', '#fps-pres', '#fps-rate', '#fps-ref', '#fps-hcfc', '#fps-hcauto'].forEach((s) => { $(s).onchange = () => { readCfg(); schedule(); }; });
   $('#fps-hckey').onclick = () => {
-    const k = prompt('Chave da aplicação "fclm-presenca" gerada no controle central do HC (deixe vazio para apagar):', '');
+    const k = prompt('Chave OPCIONAL da aplicação "fclm-presenca" (só precisa se o HC estiver exigindo chave). Deixe vazio para apagar:', '');
     if (k === null) return;
     cfg.hcKey = k.trim(); saveCfg();
     hcMsg = cfg.hcKey ? 'Chave do HC salva.' : 'Chave do HC apagada.'; mostrarStatus();
@@ -307,7 +309,7 @@
       mostrarStatus();
       render();
       if (selId) showDetail(selId);
-      if (cfg.hcAuto && cfg.hcKey) enviarComStatus();
+      if (cfg.hcAuto) enviarComStatus();
     } catch (e) { setSt(`<span class="bad">Erro: ${esc(e.message)}</span> · ${wTxt}`); }
     finally { busy = false; }
   }

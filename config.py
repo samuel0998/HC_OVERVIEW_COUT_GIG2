@@ -114,6 +114,10 @@ class Config:
     }
     DEFAULT_FC = os.getenv("DEFAULT_FC", "GIG2")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Integração FCLM (Tampermonkey -> auditoria do Tree): por padrão aceita o
+    # envio sem chave e só valida o FC. "1" passa a exigir a chave da aplicação
+    # 'fclm-presenca' do controle central.
+    FCLM_EXIGE_CHAVE = os.getenv("FCLM_EXIGE_CHAVE", "").strip().lower() in ("1", "true", "sim", "yes")
     LEARNING_PORTAL_HOSTS = tuple(
         host.strip().lower()
         for host in os.getenv(
