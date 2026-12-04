@@ -134,14 +134,35 @@ def _colaboradores_da_fc(fc):
     ).scalars().all()
 
 
+def _acesso_api_fclm():
+    """Quem pode usar as rotas da verificação do turno.
+
+    Pedido do usuário: o login no HC não pode travar o script (no Firefox o
+    cookie do HC não vai junto na chamada feita a partir do FCLM). Então:
+      - sessão do HC com acesso ao Tree -> acesso completo ("sessao");
+      - chave da aplicação 'fclm-presenca' -> completo ("chave");
+      - sem nada -> aceito ("anonimo"), mas a lista do turno vai SEM nome,
+        área e status (só id interno + login), que é o mínimo pro script.
+    FCLM_EXIGE_CHAVE=1 fecha o acesso anônimo de novo.
+    Devolve (modo, quem, resposta_de_erro)."""
+    if current_user.is_authenticated:
+        if getattr(current_user, "can_lc_tree", False):
+            return "sessao", current_user.login, None
+    chave = _aplicacao_fclm_autorizada() if request.headers.get("Authorization") else None
+    if chave is not None:
+        return "chave", chave.nome, None
+    if current_app.config.get("FCLM_EXIGE_CHAVE"):
+        return None, None, (jsonify({"erro": "Chave inválida para a aplicação fclm-presenca."}), 401)
+    return "anonimo", "tampermonkey (sem login)", None
+
+
 @fclm_bp.route("/api/fclm/turno-atual", methods=["GET"])
-@login_required
 def turno_atual_para_fclm():
     """Lista de logins do turno corrente que o userscript vai consultar no FCLM.
-    Exige sessão do HC no mesmo navegador (o GM_xmlhttpRequest manda o cookie):
-    a lista tem nomes e logins, não pode ficar aberta como o envio do retrato."""
-    if not current_user.can_lc_tree:
-        return jsonify({"erro": "Seu nível de acesso no HC não permite a auditoria do Tree."}), 403
+    Sem sessão nem chave, vai só id interno + login (ver _acesso_api_fclm)."""
+    modo, _quem, erro = _acesso_api_fclm()
+    if erro:
+        return erro
     fc = (request.args.get("fc") or "").strip().upper()
     if fc not in current_app.config["FC_DATABASES"] or fc not in db.engines:
         return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
@@ -173,21 +194,28 @@ def turno_atual_para_fclm():
         for c in colaboradores
         if (c.turno or "").strip().upper() in turnos_lista and c.status in STATUS_ESPERADOS_NO_TURNO
     ]
+    com_login = [c for c in lista if c["login"]]
+    sem_login = [c["nome"] for c in lista if not c["login"]]
+    if modo == "anonimo":
+        # Chamada sem sessão: só o mínimo para o script consultar o FCLM.
+        com_login = [{"hc_id": c["hc_id"], "login": c["login"]} for c in com_login]
+        sem_login = len(sem_login)
     return jsonify({
         "fc": fc,
         "turno": turno,
         "turno_fonte": fonte,
         "turnos": TURNOS_OPERACIONAIS,
-        "colaboradores": [c for c in lista if c["login"]],
-        "sem_login": [c["nome"] for c in lista if not c["login"]],
+        "acesso": modo,
+        "colaboradores": com_login,
+        "sem_login": sem_login,
     })
 
 
 @fclm_bp.route("/api/fclm/verificacao", methods=["POST"])
-@login_required
 def receber_verificacao_fclm():
-    if not current_user.can_lc_tree:
-        return jsonify({"erro": "Seu nível de acesso no HC não permite a auditoria do Tree."}), 403
+    _modo, quem, erro = _acesso_api_fclm()
+    if erro:
+        return erro
     data = request.get_json(silent=True) or {}
     fc = str(data.get("fc") or "").strip().upper()
     turno = str(data.get("turno") or "").strip().upper()
@@ -220,7 +248,7 @@ def receber_verificacao_fclm():
         })
 
     db.session.add(FCLMVerificacaoTurno(
-        fc=fc, turno=turno, enviado_por=current_user.login, total=len(resultados),
+        fc=fc, turno=turno, enviado_por=quem, total=len(resultados),
         resultados_json=json.dumps(resultados, ensure_ascii=False),
     ))
     db.session.flush()

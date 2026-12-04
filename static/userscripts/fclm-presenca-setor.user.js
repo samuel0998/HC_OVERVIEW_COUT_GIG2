@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.4.0
+// @version      1.5.0
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -294,7 +294,7 @@
       }, (d, n) => { hcMsg = `Verificando ${lista.turno} no FCLM… ${d}/${n} logins`; mostrarStatus(); });
       const resultados = res.map((r, i) => (r && r.error) ? { hc_id: colabs[i].hc_id, login: colabs[i].login, presente: false, erro: r.error } : r);
       const ok = await hcRequest('POST', '/api/fclm/verificacao', { fc: cfg.hcFc, turno: lista.turno, resultados });
-      verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados, semLogin: lista.sem_login || [], at: new Date() };
+      verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados, semLogin: lista.sem_login || 0, at: new Date() };
       hcMsg = `<span class="ok">HC: ${esc(ok.mensagem)}</span>`;
       renderVerif();
     } catch (e) { hcMsg = `<span class="bad">Verificação: ${esc(e.message)}</span>`; }
@@ -305,12 +305,15 @@
     const byId = {}; verif.colabs.forEach((c) => { byId[c.hc_id] = c; });
     const faltas = verif.resultados.filter((r) => !r.presente && !r.erro);
     const erros = verif.resultados.filter((r) => r.erro);
-    const linha = (r) => { const c = byId[r.hc_id] || {}; return `<div class="p"><span class="n" title="${esc(c.area)}">${esc(c.nome)} · ${esc(r.login)}</span><span class="r">${esc(c.area)}</span></div>`; };
+    // Sem sessão no HC a lista vem só com login (sem nome/área).
+    const linha = (r) => { const c = byId[r.hc_id] || {}; return `<div class="p"><span class="n" title="${esc(c.area || '')}">${c.nome ? esc(c.nome) + ' · ' : ''}${esc(r.login)}</span><span class="r">${esc(c.area || '')}</span></div>`; };
     let h = `<div class="col" id="fps-verif"><h3 style="background:#0b6b3a"><span>Verificação ${esc(verif.turno)} (${fHM(verif.at)})</span><span>${verif.resultados.length - faltas.length - erros.length}/${verif.resultados.length}</span></h3>`;
     h += `<div class="proc" style="font-weight:400">Turno: ${esc(verif.fonte)}. Sem atividade no FCLM nas últimas 14 h = possível falta (ou login diferente no FCLM).</div>`;
     h += `<div class="proc"><span>Sem atividade no FCLM</span><span>${faltas.length}</span></div>` + faltas.map(linha).join('');
     if (erros.length) h += `<div class="proc"><span>Erro na consulta (não conta como falta)</span><span>${erros.length}</span></div>` + erros.map(linha).join('');
-    if (verif.semLogin.length) h += `<div class="proc"><span>Sem login no HC (não verificados)</span><span>${verif.semLogin.length}</span></div><div class="proc" style="font-weight:400">${verif.semLogin.map(esc).join('<br>')}</div>`;
+    const semLogin = Array.isArray(verif.semLogin) ? verif.semLogin : [];
+    const qtdSemLogin = Array.isArray(verif.semLogin) ? verif.semLogin.length : (Number(verif.semLogin) || 0);
+    if (qtdSemLogin) h += `<div class="proc"><span>Sem login no HC (não verificados)</span><span>${qtdSemLogin}</span></div>${semLogin.length ? `<div class="proc" style="font-weight:400">${semLogin.map(esc).join('<br>')}</div>` : ''}`;
     h += '</div>';
     const old = P.querySelector('#fps-verif'); if (old) old.remove();
     $('#fps-cols').insertAdjacentHTML('afterbegin', h);

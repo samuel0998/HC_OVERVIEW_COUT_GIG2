@@ -179,9 +179,24 @@ class AuditoriaEndpointTest(unittest.TestCase):
         dados = self.client.get("/api/fclm/turno-atual?fc=GIG2").get_json()
         self.assertEqual(dados["turno"], "RED DAY")
 
-    def test_turno_atual_exige_permissao_do_tree(self):
-        self.user.can_lc_tree = False
-        self.assertEqual(self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").status_code, 403)
+    def test_sem_login_no_hc_lista_vem_so_com_id_e_login(self):
+        self._add_turno()
+        self.user.is_authenticated = False
+        dados = self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").get_json()
+        self.assertEqual(dados["acesso"], "anonimo")
+        self.assertTrue(dados["colaboradores"])
+        self.assertEqual({tuple(sorted(c)) for c in dados["colaboradores"]}, {("hc_id", "login")})
+        self.assertEqual(dados["sem_login"], 1)
+        # e a verificação sem login também é aceita
+        r = self.client.post("/api/fclm/verificacao", json={"fc": "GIG2", "turno": "RED DAY", "resultados": []})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(FCLMVerificacaoTurno.query.one().enviado_por, "tampermonkey (sem login)")
+
+    def test_fclm_exige_chave_fecha_acesso_sem_login(self):
+        self.user.is_authenticated = False
+        self.client.application.config["FCLM_EXIGE_CHAVE"] = True
+        self.assertEqual(self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").status_code, 401)
+        self.assertEqual(self.client.post("/api/fclm/verificacao", json={"fc": "GIG2", "turno": "RED DAY", "resultados": []}).status_code, 401)
 
     def test_verificacao_por_login_vale_mais_que_o_nome(self):
         ids = self._add_turno()
