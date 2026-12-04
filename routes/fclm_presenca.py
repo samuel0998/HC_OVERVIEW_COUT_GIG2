@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from models import db, get_current_fc
 from models.fclm_presenca import (
-    STATUS_ESPERADOS_NO_TURNO,
+    elegivel_auditoria,
     FCLMPresencaSnapshot,
     FCLMVerificacaoTurno,
     auditar_presenca,
@@ -187,12 +187,11 @@ def turno_atual_para_fclm():
             "turnos": TURNOS_OPERACIONAIS,
         }), 409
 
-    # DAY inclui o ADM (horário comercial).
-    turnos_lista = {turno} | ({"ADM"} if turno.endswith("DAY") else set())
+    # Só AA e PIT operacionais do turno exato (sem ADM) - mesmo total do LIST.
     lista = [
         {"hc_id": c.id, "login": (c.login or "").strip(), "nome": c.nome_completo, "area": c.area or "", "turno": c.turno or "", "status": c.status}
         for c in colaboradores
-        if (c.turno or "").strip().upper() in turnos_lista and c.status in STATUS_ESPERADOS_NO_TURNO
+        if elegivel_auditoria(c, turno)
     ]
     com_login = [c for c in lista if c["login"]]
     sem_login = [c["nome"] for c in lista if not c["login"]]

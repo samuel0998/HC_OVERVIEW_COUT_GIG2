@@ -154,7 +154,7 @@ function renderizarPainelAuditoria() {
             <div><span>LS detectado</span><strong class="fclm-ls-num">${auditoria.ls_detectados.length}</strong></div>
             <div><span>No FCLM sem HC</span><strong>${auditoria.fclm_sem_hc.length}</strong></div>
         </div>
-        ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno), auditoria.faltas, pessoa)}
+        ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno) + ' (só AA e PIT operacionais)', auditoria.faltas, pessoa)}
         ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}</li>`)}
         ${listaAuditoriaHtml('Presentes no FCLM de outro turno no HC', auditoria.outro_turno,

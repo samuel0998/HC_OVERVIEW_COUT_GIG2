@@ -158,6 +158,9 @@ class AuditoriaEndpointTest(unittest.TestCase):
             HCGig2(nome_completo="Sem Login Red", cargo="Associado", area="INBOUND", turno="RED DAY", status="OPERACIONAL"),
             HCGig2(nome_completo="Dani Adm", login="daniadm", cargo="Associado", area="ADM", turno="ADM", status="OPERACIONAL"),
             HCGig2(nome_completo="Edu Ferias", login="eduferias", cargo="Associado", area="INBOUND", turno="RED DAY", status="Férias"),
+            HCGig2(nome_completo="Fabi Pit", login="fabipit", cargo="PIT", area="OUTBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Gil Pa", login="gilpa", cargo="PA", area="OUTBOUND", turno="RED DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Hugo Treino", login="hugotreino", cargo="Associado", area="INBOUND", turno="RED DAY", status="Treinamento"),
         ])
         db.session.commit()
         return {c.login: c.id for c in HCGig2.query.all() if c.login}
@@ -166,7 +169,8 @@ class AuditoriaEndpointTest(unittest.TestCase):
         self._add_turno()
         dados = self.client.get("/api/fclm/turno-atual?fc=GIG2&turno=RED DAY").get_json()
         self.assertEqual(dados["turno"], "RED DAY")
-        self.assertEqual(sorted(c["login"] for c in dados["colaboradores"]), ["anared", "betored", "caiored", "daniadm"])
+        # Só AA (Associado) e PIT OPERACIONAIS do turno exato: fora ADM, PA, Treinamento e Férias.
+        self.assertEqual(sorted(c["login"] for c in dados["colaboradores"]), ["anared", "betored", "caiored", "fabipit"])
         self.assertEqual(dados["sem_login"], ["Sem Login Red"])
 
     def test_turno_atual_descobre_pelo_retrato_ou_pede_para_escolher(self):
@@ -218,7 +222,7 @@ class AuditoriaEndpointTest(unittest.TestCase):
         self.assertEqual([p["nome_completo"] for p in dados["ls_detectados"]], ["Ana Red"])
         self.assertEqual(dados["verificacao"]["presentes"], 1)
         self.assertEqual(dados["verificacao"]["erros"], 1)
-        self.assertEqual({c.status for c in HCGig2.query.filter_by(turno="RED DAY").all()}, {"OPERACIONAL", "Férias"})
+        self.assertEqual({c.status for c in HCGig2.query.filter_by(turno="RED DAY").all()}, {"OPERACIONAL", "Férias", "Treinamento"})
 
     def test_verificacao_recusa_turno_invalido(self):
         r = self.client.post("/api/fclm/verificacao", json={"fc": "GIG2", "turno": "XPTO", "resultados": []})

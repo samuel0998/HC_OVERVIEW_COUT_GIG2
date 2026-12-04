@@ -21,7 +21,19 @@ SETOR_FCLM_PARA_AREA = {
     "C-RET": "C-RET",
 }
 AREAS_COMPARAVEIS = set(SETOR_FCLM_PARA_AREA.values())
-STATUS_ESPERADOS_NO_TURNO = ("OPERACIONAL", "Treinamento", "LS")
+STATUS_ESPERADOS_NO_TURNO = ("OPERACIONAL",)
+# Pedido do usuário: auditar só AA (Associado) e PIT operacionais do turno exato.
+CARGOS_AUDITADOS = {"ASSOCIADO", "AA", "PIT", "PIT TRAINEE"}
+
+
+def elegivel_auditoria(colaborador, turno):
+    """AA/PIT, OPERACIONAL, do turno exato (sem ADM). Vale para a lista que vai
+    ao userscript e para as faltas do Tree, para os números baterem com o LIST."""
+    return (
+        (colaborador.turno or "").strip().upper() == (turno or "").strip().upper()
+        and colaborador.status in STATUS_ESPERADOS_NO_TURNO
+        and (colaborador.cargo or "").strip().upper() in CARGOS_AUDITADOS
+    )
 PALAVRAS_IGNORADAS = {"DE", "DA", "DO", "DAS", "DOS", "E"}
 
 
@@ -177,7 +189,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
                 casados.setdefault(c.id, p)
 
         if p is None:
-            if no_turno and c.status in STATUS_ESPERADOS_NO_TURNO:
+            if elegivel_auditoria(c, turno):
                 por_id[c.id] = {"presente": False, "fonte": fonte}
                 faltas.append({**_resumo_hc(c), "fonte": fonte})
             continue
