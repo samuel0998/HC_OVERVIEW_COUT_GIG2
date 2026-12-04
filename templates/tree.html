@@ -40,6 +40,17 @@
     <p id="treeAviso" class="op-info" style="margin:10px 0 0;display:none;"></p>
 </div>
 
+<div class="card fclm-card" style="margin-bottom:16px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button type="button" id="fclmToggle" class="btn btn-sm">Auditoria FCLM: desligada</button>
+            <span id="fclmInfo" style="font-size:13px;color:var(--muted);">Cruza a presença ao vivo do FCLM (Tampermonkey) com o HC deste turno. Só auditoria: não altera nenhum status.</span>
+        </div>
+        <div id="fclmFiltro" class="filter-pills" style="display:none;"></div>
+    </div>
+    <div id="fclmPainel" style="display:none;margin-top:12px;"></div>
+</div>
+
 <div id="treeRoot" class="tree-root-wrap">
     <div class="tree-root-node">🌳 Árvore por Setor</div>
     <div class="tree-spine"></div>
@@ -65,6 +76,101 @@ let draggedAreaOrigem = null;
 
 const STATUS_BADGE_CLASS = { OPERACIONAL: 'operacional', 'Treinamento': 'treinamento', 'Ausência': 'ausencia', 'LS': 'ls' };
 
+// ── Auditoria FCLM (só leitura: nada aqui altera o status real) ──
+let auditoriaLigada = false;
+let auditoria = null;          // payload de /api/hc/tree/auditoria-fclm
+let filtroAuditoria = '';      // '' | 'Faltas' | 'LS detectado' | 'Presentes'
+function escFclm(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function auditoriaDe(item) {
+    return (auditoriaLigada && auditoria && auditoria.disponivel) ? (auditoria.por_id[String(item.id)] || null) : null;
+}
+function auditoriaCardHtml(item) {
+    const a = auditoriaDe(item);
+    if (!a) return '';
+    if (!a.presente) return '<div class="fclm-linha fclm-falta">Falta (FCLM): não aparece presente</div>';
+    const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
+    const uph = (typeof a.uph === 'number' && a.uph > 0) ? ` · ${a.uph.toFixed(1)} UPH` : '';
+    let html = `<div class="fclm-linha">FCLM: ${escFclm(a.setor_fclm || '—')}${proc ? ' · ' + proc : ''}${uph}</div>`;
+    if (a.ls_detectado) {
+        html += a.ls_registrado
+            ? `<div class="fclm-linha fclm-ls">LS registrado para ${escFclm(a.area_origem)}, mas o FCLM mostra ${escFclm(a.area_fclm)}</div>`
+            : `<div class="fclm-linha fclm-ls">LS detectado: é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</div>`;
+    }
+    return html;
+}
+function passaFiltroAuditoria(item) {
+    if (!filtroAuditoria) return true;
+    const a = auditoriaDe(item);
+    if (!a) return false;
+    if (filtroAuditoria === 'Faltas') return !a.presente;
+    if (filtroAuditoria === 'LS detectado') return !!a.ls_detectado;
+    if (filtroAuditoria === 'Presentes') return !!a.presente;
+    return true;
+}
+function listaAuditoriaHtml(titulo, itens, linha) {
+    if (!itens.length) return '';
+    return `<details class="fclm-lista"><summary>${titulo} <span class="tree-area-count">${itens.length}</span></summary>
+        <ul>${itens.map(linha).join('')}</ul></details>`;
+}
+function renderizarPainelAuditoria() {
+    const painel = document.getElementById('fclmPainel');
+    const filtro = document.getElementById('fclmFiltro');
+    const info = document.getElementById('fclmInfo');
+    document.getElementById('fclmToggle').textContent = 'Auditoria FCLM: ' + (auditoriaLigada ? 'ligada' : 'desligada');
+    document.getElementById('fclmToggle').className = 'btn btn-sm' + (auditoriaLigada ? ' primary' : '');
+    if (!auditoriaLigada) { painel.style.display = 'none'; filtro.style.display = 'none'; return; }
+    painel.style.display = '';
+    if (!auditoria) { painel.innerHTML = '<p style="color:var(--muted);margin:0;">Carregando retrato do FCLM...</p>'; return; }
+    if (!auditoria.disponivel) {
+        filtro.style.display = 'none';
+        painel.innerHTML = `<p style="margin:0;color:var(--muted);">Nenhum retrato do FCLM recebido para ${escFclm(auditoria.fc || 'esta FC')}. Abra o FCLM com o Tampermonkey, clique em Atualizar e envie ao HC.</p>`;
+        return;
+    }
+    filtro.style.display = '';
+    renderPills('fclmFiltro', ['Faltas', 'LS detectado', 'Presentes'], filtroAuditoria ? [filtroAuditoria] : [], (nova) => {
+        filtroAuditoria = nova.length ? nova[nova.length - 1] : '';
+        renderizarPainelAuditoria();
+        renderizarBoard();
+    });
+    const quando = new Date(auditoria.coletado_em);
+    const velho = auditoria.idade_min > 30;
+    info.innerHTML = `Retrato do FCLM de <strong>${quando.toLocaleString('pt-BR')}</strong> (há ${auditoria.idade_min} min${velho ? ' · <span style="color:#c40000;">desatualizado</span>' : ''}) · ${escFclm(auditoria.janela)}`;
+    const pessoa = (p) => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login || '')} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}</li>`;
+    painel.innerHTML = `
+        <div class="fclm-kpis">
+            <div><span>Presentes no FCLM</span><strong>${auditoria.total_fclm}</strong></div>
+            <div><span>Casados com o HC</span><strong>${auditoria.casados}</strong></div>
+            <div><span>Faltas no turno</span><strong class="fclm-falta-num">${auditoria.faltas.length}</strong></div>
+            <div><span>LS detectado</span><strong class="fclm-ls-num">${auditoria.ls_detectados.length}</strong></div>
+            <div><span>No FCLM sem HC</span><strong>${auditoria.fclm_sem_hc.length}</strong></div>
+        </div>
+        ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno), auditoria.faltas, pessoa)}
+        ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}</li>`)}
+        ${listaAuditoriaHtml('Presentes no FCLM de outro turno no HC', auditoria.outro_turno,
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
+        ${listaAuditoriaHtml('Presentes no FCLM sem cadastro no HC (nome não casou)', auditoria.fclm_sem_hc,
+            p => `<li><strong>${escFclm(p.nome)}</strong> · ${escFclm(p.fclm_id)} · ${escFclm(p.setor)} · ${escFclm(p.processo)} · gestor ${escFclm(p.gestor)}</li>`)}`;
+}
+async function carregarAuditoria() {
+    if (!auditoriaLigada) return;
+    auditoria = null;
+    renderizarPainelAuditoria();
+    try {
+        const res = await fetch(`/api/hc/tree/auditoria-fclm?turno=${encodeURIComponent(treeTurno.value)}`);
+        const data = await res.json();
+        if (!res.ok) { auditoria = { disponivel: false, fc: '' }; document.getElementById('fclmPainel').innerHTML = `<p style="color:red;margin:0;">${escFclm(data.erro || 'Erro ao carregar a auditoria.')}</p>`; return; }
+        auditoria = data;
+    } catch (e) {
+        console.error(e);
+        auditoria = { disponivel: false, fc: '' };
+    }
+    renderizarPainelAuditoria();
+    renderizarBoard();
+}
+
 function salvarTurnoPreferido(turno) {
     try { localStorage.setItem('tree_turno', turno); } catch (e) { /* ignore */ }
 }
@@ -78,6 +184,9 @@ function cardHtml(item, area) {
     const extras = [];
     if (item.job) extras.push(`<span class="tree-card-tag">${item.job}</span>`);
     if (item.agencia) extras.push(`<span class="tree-card-tag">${item.agencia}</span>`);
+    const auditoriaItem = auditoriaDe(item);
+    if (auditoriaItem && !auditoriaItem.presente) extras.push('<span class="tree-card-tag fclm-tag-falta">Falta FCLM</span>');
+    if (auditoriaItem && auditoriaItem.ls_detectado) extras.push('<span class="tree-card-tag fclm-tag-ls">LS FCLM</span>');
     const retornarBtn = (item.status === 'LS' && podeMover)
         ? `<button type="button" class="link-btn" onclick="treeRetornarLS(event, ${item.id})">Retornar agora</button>`
         : '';
@@ -91,6 +200,7 @@ function cardHtml(item, area) {
         </div>
         <div class="tree-card-meta">${item.cargo_exibicao || ''}${item.login ? ' · ' + item.login : ''}</div>
         ${extras.length ? `<div class="tree-card-extras">${extras.join('')}</div>` : ''}
+        ${auditoriaCardHtml(item)}
         ${retornarBtn ? `<div class="tree-card-actions">${retornarBtn}</div>` : ''}
     </article>`;
 }
@@ -154,6 +264,7 @@ function renderizarBoard() {
             const filtrados = itens.filter(item => {
                 if (filtroStatus.length && !filtroStatus.includes(item.status)) return false;
                 if (filtroCargo.length && !filtroCargo.includes(item.cargo_exibicao)) return false;
+                if (!passaFiltroAuditoria(item)) return false;
                 if (busca) {
                     const alvo = `${item.nome_completo || ''} ${item.login || ''}`.toLowerCase();
                     if (!alvo.includes(busca)) return false;
@@ -203,7 +314,13 @@ async function carregarTree() {
     }
 }
 
-treeTurno.addEventListener('change', () => { salvarTurnoPreferido(treeTurno.value); carregarTree(); });
+treeTurno.addEventListener('change', () => { salvarTurnoPreferido(treeTurno.value); carregarTree(); carregarAuditoria(); });
+document.getElementById('fclmToggle').addEventListener('click', () => {
+    auditoriaLigada = !auditoriaLigada;
+    filtroAuditoria = '';
+    try { localStorage.setItem('tree_fclm', auditoriaLigada ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (auditoriaLigada) { carregarAuditoria(); } else { renderizarPainelAuditoria(); renderizarBoard(); document.getElementById('fclmInfo').textContent = 'Cruza a presença ao vivo do FCLM (Tampermonkey) com o HC deste turno. Só auditoria: não altera nenhum status.'; }
+});
 treeBusca.addEventListener('input', renderizarBoard);
 treeBtnLimpar.addEventListener('click', () => {
     filtroStatus = []; filtroCargo = []; filtroSetor = []; treeBusca.value = '';
@@ -298,6 +415,8 @@ async function treeDrop(e, areaDestino) {
     const pref = turnoPreferido();
     if (pref && [...treeTurno.options].some(o => o.value === pref)) treeTurno.value = pref;
     carregarTree();
+    try { auditoriaLigada = localStorage.getItem('tree_fclm') === '1'; } catch (e) { /* ignore */ }
+    if (auditoriaLigada) carregarAuditoria(); else renderizarPainelAuditoria();
 })();
 </script>
 
@@ -374,6 +493,21 @@ async function treeDrop(e, areaDestino) {
 }
 .tree-card-actions { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); }
 .tree-card-actions .link-btn { font-size: 12px; }
+
+.fclm-linha { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.fclm-falta { color: #b3261e; font-weight: bold; }
+.fclm-ls { color: #b45309; font-weight: bold; }
+.fclm-tag-falta { color: #b3261e; border-color: #f2b8b5; background: #fdecea; }
+.fclm-tag-ls { color: #b45309; border-color: #f6c97f; background: #fff4e0; }
+.fclm-kpis { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.fclm-kpis div { border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; min-width: 130px; }
+.fclm-kpis span { display: block; font-size: 12px; color: var(--muted); }
+.fclm-kpis strong { font-size: 20px; color: var(--primary); }
+.fclm-kpis .fclm-falta-num { color: #b3261e; }
+.fclm-kpis .fclm-ls-num { color: #b45309; }
+.fclm-lista { border-top: 1px solid var(--border); padding: 8px 0; }
+.fclm-lista summary { cursor: pointer; font-weight: bold; color: var(--primary); display: flex; align-items: center; gap: 6px; }
+.fclm-lista ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; max-height: 260px; overflow: auto; }
 
 @media (max-width: 700px) {
     .tree-area-col { min-width: 220px; }

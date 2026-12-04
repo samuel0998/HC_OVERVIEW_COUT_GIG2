@@ -11,6 +11,7 @@ from routes.auth import auth_bp
 from routes.central import central_bp
 from routes.hc import hc_bp
 from routes.learning import is_learning_portal_host, learning_bp
+from routes.fclm_presenca import fclm_bp
 
 
 def _get_last_tuesday():
@@ -410,6 +411,9 @@ def _migrate_operadores_table():
     # novas do controle central de acesso (models/central_auth.py), desde que
     # os models ja tenham sido importados (ver bloco de imports em create_app).
     db.metadatas["GIG2"].create_all(bind=db.engines["GIG2"])
+    from sqlalchemy import inspect as sa_inspect
+    tem_fclm = "fclm_presenca_snapshots" in sa_inspect(db.engines["GIG2"]).get_table_names()
+    print(f"[MIGRATION:GIG2] Tabela fclm_presenca_snapshots (auditoria FCLM no Tree): {'ok' if tem_fclm else 'NAO CRIADA'}.")
     with db.engines["GIG2"].begin() as conn:
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_hcview BOOLEAN DEFAULT FALSE"))
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_level_hcview VARCHAR(20)"))
@@ -537,6 +541,7 @@ def create_app():
             LPTreinamento, LPRequisitoProcesso, LPConclusao, LPSessao,
             LPParticipante, LPRampupPlano, LPTicketAcompanhamento,
         )
+        from models.fclm_presenca import FCLMPresencaSnapshot  # noqa: F401
 
         _bootstrap_databases(app)
 
@@ -544,6 +549,7 @@ def create_app():
     app.register_blueprint(auth_bp)
     app.register_blueprint(central_bp)
     app.register_blueprint(learning_bp)
+    app.register_blueprint(fclm_bp)
     return app
 
 

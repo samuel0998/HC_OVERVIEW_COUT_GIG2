@@ -1,0 +1,144 @@
+"""Integração FCLM (Tampermonkey) -> auditoria de presença no Tree.
+
+A auditoria é só leitura: faltas e LS detectados aparecem no Tree, mas o
+status real do HC nunca muda por causa do FCLM.
+"""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from flask import Flask
+
+from models import db
+from models.central_auth import Aplicacao, ChaveAplicacao, calcular_hash_segredo
+from models.fclm_presenca import FCLMPresencaSnapshot, auditar_presenca, tokens_nome
+from models.hc_gig2 import HCGig2
+from routes.fclm_presenca import fclm_bp
+
+SEGREDO = "segredo-fclm-teste"
+
+
+def _hc(i, nome, area, turno="BLUE DAY", status="OPERACIONAL", login=None):
+    return SimpleNamespace(id=i, nome_completo=nome, area=area, turno=turno, status=status, login=login, cargo="Associado")
+
+
+class AuditoriaRegraTest(unittest.TestCase):
+    def test_nome_fclm_sobrenome_virgula_casa_com_nome_do_hc(self):
+        self.assertEqual(tokens_nome("SILVA,João Pedro"), tokens_nome("Joao Pedro da Silva"))
+
+    def test_faltas_ls_detectado_e_sem_hc(self):
+        hc = [
+            _hc(1, "Joao Pedro da Silva", "INBOUND"),
+            _hc(2, "Maria Souza", "OUTBOUND"),
+            _hc(3, "Carlos Lima", "OUTBOUND"),            # falta
+            _hc(4, "Ana Costa", "INBOUND", turno="RED DAY"),  # outro turno, não é falta
+            _hc(5, "Bruno Alves", "OUTBOUND", status="Ausência"),  # já ausente: não conta como falta
+        ]
+        fclm = [
+            {"nome": "SILVA,Joao Pedro", "setor": "Outbound", "processo": "Pick", "funcao": "Pick Multis"},  # LS IN -> OUT
+            {"nome": "SOUZA,Maria", "setor": "Outbound", "processo": "Pack Singles"},
+            {"nome": "COSTA,Ana", "setor": "Inbound", "processo": "Stow to Prime"},
+            {"nome": "NINGUEM,Fulano", "setor": "Inbound", "processo": "Each-Receive"},
+        ]
+        r = auditar_presenca(hc, fclm, "BLUE DAY")
+        self.assertEqual([f["id"] for f in r["faltas"]], [3])
+        self.assertEqual([p["id"] for p in r["ls_detectados"]], [1])
+        self.assertEqual(r["ls_detectados"][0]["area_origem"], "INBOUND")
+        self.assertEqual(r["ls_detectados"][0]["area_fclm"], "OUTBOUND")
+        self.assertFalse(r["por_id"][2]["ls_detectado"])
+        self.assertEqual([p["id"] for p in r["outro_turno"]], [4])
+        self.assertEqual([p["nome"] for p in r["fclm_sem_hc"]], ["NINGUEM,Fulano"])
+        self.assertNotIn(5, r["por_id"])
+
+    def test_ls_registrado_no_destino_nao_e_sinalizado(self):
+        # Em LS o HC guarda a área de DESTINO em `area`.
+        hc = [_hc(1, "Joao Silva", "OUTBOUND", status="LS")]
+        r = auditar_presenca(hc, [{"nome": "SILVA,Joao", "setor": "Outbound"}], "BLUE DAY")
+        self.assertEqual(r["ls_detectados"], [])
+        self.assertTrue(r["por_id"][1]["ls_registrado"])
+
+    def test_indireto_e_area_fora_do_mapa_nao_viram_ls(self):
+        hc = [_hc(1, "Joao Silva", "INBOUND"), _hc(2, "Maria Souza", "ICQA")]
+        fclm = [{"nome": "SILVA,Joao", "setor": "Indireto / Suporte"}, {"nome": "SOUZA,Maria", "setor": "Outbound"}]
+        r = auditar_presenca(hc, fclm, "BLUE DAY")
+        self.assertEqual(r["ls_detectados"], [])
+
+    def test_nome_ambiguo_nao_casa_e_login_tem_prioridade(self):
+        hc = [_hc(1, "Joao Silva Santos", "INBOUND"), _hc(2, "Joao Silva Costa", "INBOUND", login="jcosta")]
+        r = auditar_presenca(hc, [{"nome": "SILVA,Joao", "setor": "Inbound"}], "BLUE DAY")
+        self.assertEqual(r["casados"], 0)
+        r = auditar_presenca(hc, [{"nome": "SILVA,Joao", "login": "JCOSTA", "setor": "Inbound"}], "BLUE DAY")
+        self.assertEqual(r["casados"], 1)
+        self.assertTrue(r["por_id"][2]["presente"])
+
+
+class AuditoriaEndpointTest(unittest.TestCase):
+    def setUp(self):
+        app = Flask(__name__)
+        app.config.update(
+            TESTING=True, LOGIN_DISABLED=True, SECRET_KEY="t", DEFAULT_FC="GIG2",
+            SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
+            SQLALCHEMY_BINDS={"GIG2": "sqlite:///:memory:"},
+            FC_DATABASES={"GIG2": {"label": "GIG2"}, "CNF2": {"label": "CNF2"}},
+        )
+        db.init_app(app)
+        app.register_blueprint(fclm_bp)
+        self.ctx = app.app_context(); self.ctx.push()
+        self.addCleanup(self.ctx.pop)
+        self.addCleanup(db.session.remove)
+        for model in (Aplicacao, ChaveAplicacao, FCLMPresencaSnapshot, HCGig2):
+            model.__table__.create(bind=db.engines["GIG2"])
+        app_fclm = Aplicacao(slug="fclm-presenca", nome="FCLM Presença")
+        outra = Aplicacao(slug="outra-app", nome="Outra")
+        db.session.add_all([app_fclm, outra]); db.session.flush()
+        db.session.add_all([
+            ChaveAplicacao(aplicacao_id=app_fclm.id, nome="tampermonkey", prefixo="seg", hash_segredo=calcular_hash_segredo(SEGREDO)),
+            ChaveAplicacao(aplicacao_id=outra.id, nome="x", prefixo="out", hash_segredo=calcular_hash_segredo("outra")),
+        ])
+        db.session.add_all([
+            HCGig2(nome_completo="Joao Pedro da Silva", cargo="Associado", area="INBOUND", turno="BLUE DAY", status="OPERACIONAL"),
+            HCGig2(nome_completo="Carlos Lima", cargo="Associado", area="OUTBOUND", turno="BLUE DAY", status="OPERACIONAL"),
+        ])
+        db.session.commit()
+        self.user = SimpleNamespace(is_authenticated=True, can_lc_tree=True, login="lead1")
+        p = patch("routes.fclm_presenca.current_user", self.user); p.start(); self.addCleanup(p.stop)
+        self.client = app.test_client()
+
+    def _enviar(self, segredo=SEGREDO, fc="GIG2"):
+        return self.client.post("/api/fclm/presenca", headers={"Authorization": f"Bearer {segredo}"}, json={
+            "fc": fc, "warehouse": "GIG2", "janela": "10:00-10:30",
+            "pessoas": [{"fclm_id": "123", "nome": "SILVA,Joao Pedro", "setor": "Outbound", "processo": "Pick", "uph": 90.5}],
+        })
+
+    def test_recebe_retrato_e_tree_mostra_falta_e_ls_sem_alterar_status(self):
+        r = self._enviar()
+        self.assertEqual(r.status_code, 201, r.get_json())
+        dados = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertTrue(dados["disponivel"])
+        self.assertEqual([f["nome_completo"] for f in dados["faltas"]], ["Carlos Lima"])
+        self.assertEqual([p["nome_completo"] for p in dados["ls_detectados"]], ["Joao Pedro da Silva"])
+        # Só auditoria: ninguém muda de status ou de área.
+        self.assertEqual({c.status for c in HCGig2.query.all()}, {"OPERACIONAL"})
+        self.assertEqual(HCGig2.query.filter_by(nome_completo="Joao Pedro da Silva").one().area, "INBOUND")
+
+    def test_chave_de_outra_aplicacao_ou_invalida_e_recusada(self):
+        self.assertEqual(self._enviar(segredo="outra").status_code, 401)
+        self.assertEqual(self._enviar(segredo="errada").status_code, 401)
+        self.assertEqual(FCLMPresencaSnapshot.query.count(), 0)
+
+    def test_fc_desconhecida_e_recusada(self):
+        self.assertEqual(self._enviar(fc="XPTO").status_code, 400)
+
+    def test_sem_retrato_avisa_indisponivel(self):
+        dados = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertFalse(dados["disponivel"])
+
+    def test_guarda_so_os_ultimos_retratos(self):
+        with patch("routes.fclm_presenca.SNAPSHOTS_GUARDADOS_POR_FC", 2):
+            for _ in range(4):
+                self._enviar()
+        self.assertEqual(FCLMPresencaSnapshot.query.count(), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
