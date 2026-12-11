@@ -593,10 +593,11 @@ arquivoImportAgencias?.addEventListener("change", async () => {
 const arquivoImportRH = document.getElementById("arquivoImportRH");
 const CAMPO_RH_LABEL = { nome_completo: "Nome", login: "Login", cargo: "Cargo", area: "Área", turno: "Turno", agencia: "Agência" };
 
-async function _enviarPlanilhaRH(file, simular) {
+async function _enviarPlanilhaRH(file, simular, removerAusentes = false) {
   const formData = new FormData();
   formData.append("arquivo", file);
   formData.append("simular", simular ? "1" : "0");
+  formData.append("remover_ausentes", removerAusentes ? "1" : "0");
   const res = await fetch("/api/hc/import-rh-ativos", { method: "POST", body: formData });
   const data = await res.json().catch(() => ({ erro: "Resposta inválida do servidor." }));
   return { ok: res.ok, data };
@@ -622,7 +623,9 @@ function _renderRelatorioRH(data) {
       <strong style="color:#1d4ed8;">${_esc(data.mensagem || "")}</strong>
       ${bloco("Novos cadastros", novos, data.inseridos, "#15803d")}
       ${bloco("Alterações", alteracoes, data.total_alteracoes, "#1d4ed8")}
-      ${bloco("No HC mas fora da planilha de RH (não foram apagados - conferir)", fora, data.total_fora_da_planilha, "#c2410c")}
+      ${bloco(data.remover_ausentes && !data.simulacao
+          ? "Removidos (estavam no HC e fora de ATIVOS)"
+          : "No HC mas fora da planilha de RH", fora, data.total_fora_da_planilha, "#c2410c")}
       ${bloco("Avisos", avisos, avisos.length, "#7c2d12")}
     </div>`;
 }
@@ -642,13 +645,22 @@ arquivoImportRH?.addEventListener("change", async () => {
       `• ${d.inseridos} novo(s) cadastro(s)\n` +
       `• ${d.atualizados} colaborador(es) com alteração\n` +
       `• ${d.sem_mudanca} sem mudança\n` +
-      `• ${d.total_fora_da_planilha} no HC e fora da planilha (não serão apagados)\n\n` +
+      `• ${d.total_fora_da_planilha} no HC e fora da planilha\n\n` +
       `Confira o detalhe abaixo da barra. Gravar as mudanças?`
     );
     if (!confirmou) return showMessage("Importação da planilha de RH cancelada - nada foi gravado.");
 
+    let removerAusentes = false;
+    if (d.total_fora_da_planilha > 0) {
+      removerAusentes = confirm(
+        `Remover também os ${d.total_fora_da_planilha} cadastro(s) que estão no HC e NÃO estão na aba ATIVOS?\n\n` +
+        `(Desligados não são removidos. A lista está em "No HC mas fora da planilha de RH".)\n\n` +
+        `OK = remover  |  Cancelar = manter e só atualizar`
+      );
+    }
+
     showMessage("Gravando a planilha de RH...");
-    const final = await _enviarPlanilhaRH(file, false);
+    const final = await _enviarPlanilhaRH(file, false, removerAusentes);
     if (!final.ok) return showMessage(final.data.erro || "Erro ao gravar a planilha de RH.", true);
     _renderRelatorioRH(final.data);
     showMessage(final.data.mensagem);

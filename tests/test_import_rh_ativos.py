@@ -41,7 +41,7 @@ class ImportRHAtivosTest(unittest.TestCase):
         self.client = app.test_client()
         for alvo, valor in (
             ("routes.hc.current_user", SimpleNamespace(is_authenticated=True, can_edit=True,
-                                                       can_edit_dados_cadastrais=True, login="t", nome="T")),
+                                                       can_edit_dados_cadastrais=True, can_delete=True, login="t", nome="T")),
             ("routes.hc.get_current_fc", lambda: "CWB1"),
         ):
             p = patch(alvo, valor)
@@ -76,7 +76,7 @@ class ImportRHAtivosTest(unittest.TestCase):
     def _linhas(self):
         return [
             _linha(agencia="IDL", nome="WAGNER GUIMARAES DOS SANTOS", login="WagnerG",
-                   cargo_amazon="AA", escala_rev04="RED NIGHT", area_que_atua_rev04="OUTBOUND"),
+                   cargo_amazon="FC ASSOCIATE I ", escala_rev04="RED NIGHT", area_que_atua_rev04="OUTBOUND"),
             _linha(agencia="JABUR", nome="EM LS", login="emls", cargo_amazon="AA",
                    escala_rev04="BLUE DAY", area_que_atua_rev04="OUTBOUND"),
             _linha(agencia="4TRH", nome="WILIANE MORAES MARCOS", nome_social="WILI MARCOS",
@@ -106,6 +106,28 @@ class ImportRHAtivosTest(unittest.TestCase):
         self.assertEqual((novo.nome_completo, novo.cargo, novo.status), ("WILI MARCOS", "PIT", "OPERACIONAL"))
         self.assertIsNotNone(HCGig2.query.filter_by(login="forarh").first())
         self.assertGreaterEqual(RegistroAtividade.query.count(), 3)
+
+    def test_remover_ausentes(self):
+        self._seed()
+        db.session.add(HCGig2(nome_completo="Ja Desligado", login="desl", cargo="PIT", status="Desligado"))
+        db.session.commit()
+        r = self.client.post("/api/hc/import-rh-ativos", data={
+            "arquivo": (self._xlsx(self._linhas()), "rh.xlsx"), "simular": "0", "remover_ausentes": "1",
+        }, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["removidos"], 1)
+        self.assertIsNone(HCGig2.query.filter_by(login="forarh").first())
+        self.assertIsNotNone(HCGig2.query.filter_by(login="desl").first())
+        self.assertEqual(HCGig2.query.count(), 4)
+
+    def test_import_antigo_recusa_planilha_rh(self):
+        self._seed()
+        r = self.client.post("/api/hc/import-csv", data={
+            "arquivo": (self._xlsx(self._linhas()), "rh.xlsx"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("ATIVOS", r.get_json()["erro"])
+        self.assertEqual(HCGig2.query.count(), 3)
 
     def test_bloqueado_fora_do_cwb1(self):
         with patch("routes.hc.get_current_fc", lambda: "GIG2"):

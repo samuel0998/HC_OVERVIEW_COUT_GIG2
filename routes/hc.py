@@ -3586,6 +3586,22 @@ def importar_csv():
     if not arquivo:
         return jsonify({"erro": "Envie um arquivo CSV ou Excel (.xlsx)."}), 400
 
+    # A planilha de RH (GESTÃO DE HEADCOUNT, com aba ATIVOS) tem dezenas de
+    # abas e a primeira não é a de ativos: por aqui ela apagaria a base e
+    # subiria a aba errada. Ela tem botão próprio (importar_rh_ativos).
+    if (arquivo.filename or "").lower().endswith((".xlsx", ".xlsm", ".xls")):
+        try:
+            arquivo.seek(0)
+            abas = pd.ExcelFile(arquivo).sheet_names
+        except Exception:
+            abas = []
+        if len(abas) > 1 and any(_normalizar(a) == "ativos" for a in abas):
+            return jsonify({"erro": (
+                "Esta é a planilha de RH (tem a aba ATIVOS). Use o botão "
+                "'Atualizar base RH (ATIVOS)' - o Importar CSV/Excel leria a "
+                "primeira aba e apagaria a base."
+            )}), 400
+
     try:
         df = _read_planilha_upload(arquivo)
     except Exception as e:
@@ -3792,6 +3808,29 @@ RH_ATIVOS_FCS = {"CWB1"}
 # Status de alocação temporária: a planilha de RH não sabe deles, então área e
 # turno não são sobrescritos enquanto estiverem ativos.
 _STATUS_ALOCACAO_TEMPORARIA = {"LS", "VTE"}
+# CARGO AMAZON -> cargo do HC (o que conta na capacidade/Dashboard). Cargo fora
+# desta lista entra como veio da planilha.
+_CARGO_AMAZON_HC = {
+    "FC ASSOCIATE": "Associado",
+    "FC ASSOCIATE I": "Associado",
+    "FC ASSOCIATE II": "Associado",
+    "ASSOCIATE": "Associado",
+    "PA": "PA",
+    "PIT": "PIT",
+    "SHIFT MANAGER": "Supervisor",
+    "TEAM LEADER": "Líder",
+    "COORDINATOR": "Coordenador",
+    "GERENTE": "Gerente",
+    "SITE MANAGER": "Gerente",
+    "FACILITIES TECHNICIAN": "Técnico",
+    "FACILITY MAINTENANCE SERVICES": "Fiscal",
+}
+
+
+def _cargo_rh(cargo_amazon, cargo_idl):
+    bruto = cargo_amazon or cargo_idl
+    chave = " ".join(_normalizar(bruto).upper().split())
+    return _CARGO_AMAZON_HC.get(chave) or _formatar_cargo(bruto)
 
 
 def _col_rh(df, *nomes):
@@ -3849,7 +3888,9 @@ def importar_rh_ativos():
       AMAZON, senão CARGO ID LOGISTICS), área, turno (ESCALA REV04) e agência.
     - Não mexe no status de quem já existe (LS, férias, licença... são do HC) e
       não sobrescreve área/turno durante LS/VTE.
-    - Quem está no HC e não está na planilha NÃO é apagado: só é listado.
+    - Quem está no HC e não está na planilha NÃO é apagado: só é listado -
+      a não ser que venha remover_ausentes=1 (exige permissão de excluir).
+      Desligados nunca são removidos por aqui.
     - simular=1 devolve a prévia sem gravar nada.
     """
     if not current_user.can_edit_dados_cadastrais:
@@ -3862,6 +3903,9 @@ def importar_rh_ativos():
     if not arquivo:
         return jsonify({"erro": "Envie a planilha de RH (.xlsx)."}), 400
     simular = _parse_bool(request.form.get("simular") or request.args.get("simular"), default=False)
+    remover_ausentes = _parse_bool(request.form.get("remover_ausentes"), default=False)
+    if remover_ausentes and not simular and not getattr(current_user, "can_delete", False):
+        return jsonify({"erro": "Sem permissão para remover colaboradores."}), 403
 
     try:
         df = _read_rh_ativos_upload(arquivo)
@@ -3917,7 +3961,7 @@ def importar_rh_ativos():
             logins_planilha.add(login)
 
         cargo_bruto = _valor_rh(row, col_cargo_amz) or _valor_rh(row, col_cargo_idl)
-        cargo = _formatar_cargo(cargo_bruto)
+        cargo = _cargo_rh(_valor_rh(row, col_cargo_amz), _valor_rh(row, col_cargo_idl))
         area_bruta = _valor_rh(row, col_area)
         area = (_match_valor_conhecido(area_bruta, AREAS) or area_bruta.upper()) if area_bruta else None
         turno_bruto = _valor_rh(row, col_escala)
@@ -3990,10 +4034,10 @@ def importar_rh_ativos():
             setattr(item, campo, valor if campo == "cargo" else (valor or None))
         atualizados.append(item)
 
+    ausentes = [r for r in registros if r.id not in vistos_ids and r.status != "Desligado"]
     fora_da_planilha = [
         {"nome": r.nome_completo, "login": r.login or "", "status": r.status}
-        for r in registros
-        if r.id not in vistos_ids and r.status != "Desligado"
+        for r in ausentes
     ]
 
     resumo = {
@@ -4008,6 +4052,8 @@ def importar_rh_ativos():
         "fora_da_planilha": sorted(fora_da_planilha, key=lambda x: _normalizar(x["nome"]))[:300],
         "total_fora_da_planilha": len(fora_da_planilha),
         "avisos": avisos[:100],
+        "remover_ausentes": remover_ausentes,
+        "removidos": len(ausentes) if remover_ausentes else 0,
     }
 
     if simular:
@@ -4019,6 +4065,15 @@ def importar_rh_ativos():
         db.session.flush()
         for novo in inseridos:
             _registrar("adicao", novo, "Cadastrado pela planilha de RH (ATIVOS)")
+        if remover_ausentes:
+            for r in ausentes:
+                _registrar(
+                    "exclusao",
+                    r,
+                    f"Removido pela planilha de RH (fora de ATIVOS): {r.nome_completo}",
+                    dados_ant=json.dumps(r.to_dict(), ensure_ascii=False),
+                )
+                db.session.delete(r)
         db.session.commit()
     except Exception as e:
         db.session.rollback()
@@ -4026,7 +4081,8 @@ def importar_rh_ativos():
 
     resumo["mensagem"] = (
         f"Base {fc} atualizada pela planilha de RH: {len(inseridos)} novo(s), "
-        f"{len(atualizados)} atualizado(s)."
+        f"{len(atualizados)} atualizado(s)"
+        + (f", {len(ausentes)} removido(s) (fora de ATIVOS)." if remover_ausentes else ".")
     )
     return jsonify(resumo)
 
