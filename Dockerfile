@@ -15,4 +15,6 @@ RUN pip install -r requirements.txt
 COPY . .
 
 # O Railway injeta $PORT; 8000 so' para rodar local.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} app:app"]
+# --timeout 120: imports de planilha maiores passavam dos 30s padrao e o
+# worker era morto no meio (a tela ficava sem resposta).
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} --timeout 120 app:app"]

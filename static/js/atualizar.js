@@ -633,6 +633,12 @@ function _renderRelatorioRH(data) {
 arquivoImportRH?.addEventListener("change", async () => {
   const file = arquivoImportRH.files[0];
   if (!file) return;
+  if (file.size > 15 * 1024 * 1024) {
+    arquivoImportRH.value = "";
+    return showMessage(
+      `Arquivo muito grande (${Math.round(file.size / 1048576)} MB) - o servidor não consegue ler a tempo. ` +
+      "No Excel, copie só a aba ATIVOS para uma pasta de trabalho nova (colar valores) e envie esse arquivo.", true);
+  }
   try {
     showMessage("Lendo a planilha de RH (prévia, nada é gravado ainda)...");
     const previa = await _enviarPlanilhaRH(file, true);
