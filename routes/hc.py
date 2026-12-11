@@ -1481,6 +1481,7 @@ def atualizar():
         processos=PROCESSOS,
         site_destino_fc=site_destino_fc,
         site_destino_label=site_destino_label,
+        rh_ativos_liberado=fc_atual in RH_ATIVOS_FCS,
     )
 
 
@@ -3778,6 +3779,256 @@ def importar_agencias():
         "nao_encontrados": nao_encontrados[:50],
         "total_nao_encontrados": len(nao_encontrados),
     })
+
+
+# ── Planilha de RH (aba ATIVOS) - só CWB1 ─────────────────────
+# Modelo "GESTÃO DE HEADCOUNT - RH": AGENCIA | EMPLOYEE ID | NOME | NOME SOCIAL |
+# CPF | TELEFONE | LOGIN | CARGO ID LOGISTICS | CARGO AMAZON | ADMISSAO |
+# ESCALA REV04 | AREA QUE ATUA REV04 | GESTOR | GENERO | TEMPO DE CASA |
+# NACIONALIDADE | DATA DE NASCIMENTO | STATUS.
+# Só os campos que o HC já tem são usados (nome, login, cargo, área, turno,
+# agência). CPF, telefone, nascimento etc. NÃO são gravados.
+RH_ATIVOS_FCS = {"CWB1"}
+# Status de alocação temporária: a planilha de RH não sabe deles, então área e
+# turno não são sobrescritos enquanto estiverem ativos.
+_STATUS_ALOCACAO_TEMPORARIA = {"LS", "VTE"}
+
+
+def _col_rh(df, *nomes):
+    """Coluna cujo cabeçalho normalizado é exatamente um dos nomes (para não
+    confundir NOME com NOME SOCIAL, CARGO AMAZON com CARGO ID LOGISTICS)."""
+    alvos = {_normalizar(n) for n in nomes}
+    for col in df.columns:
+        if _normalizar(col) in alvos:
+            return col
+    return None
+
+
+def _read_rh_ativos_upload(arquivo):
+    """Lê a aba ATIVOS da planilha de RH, achando a linha do cabeçalho
+    (a que tem LOGIN e NOME). CSV também é aceito (já seria a própria aba)."""
+    nome_arquivo = (arquivo.filename or "").lower()
+    if not nome_arquivo.endswith((".xlsx", ".xlsm", ".xls")):
+        return _read_csv_upload(arquivo)
+
+    arquivo.seek(0)
+    xls = pd.ExcelFile(arquivo)
+    abas = xls.sheet_names
+    aba = next((a for a in abas if _normalizar(a) == "ativos"), None)
+    aba = aba or next((a for a in abas if "ativo" in _normalizar(a)), None)
+    if aba is None:
+        if len(abas) == 1:
+            aba = abas[0]
+        else:
+            raise ValueError(f"Aba 'ATIVOS' não encontrada. Abas na planilha: {', '.join(abas)}.")
+
+    preview = pd.read_excel(xls, sheet_name=aba, header=None, dtype=str, nrows=30)
+    header_row = None
+    for idx, row in preview.iterrows():
+        colunas = {_normalizar(v) for v in row if _clean_excel_value(v)}
+        if "login" in colunas and "nome" in colunas:
+            header_row = idx
+            break
+    if header_row is None:
+        raise ValueError(f"Cabeçalho (LOGIN, NOME...) não encontrado na aba '{aba}'.")
+    return pd.read_excel(xls, sheet_name=aba, header=header_row, dtype=str)
+
+
+def _valor_rh(row, col):
+    return _clean_excel_value(row.get(col)) if col else ""
+
+
+@hc_bp.route("/api/hc/import-rh-ativos", methods=["POST"])
+@login_required
+def importar_rh_ativos():
+    """Atualiza a base do FC (hoje só CWB1) pela aba ATIVOS da planilha de RH.
+
+    - Casa por login (sem login, pelo nome). Quem está na planilha e não existe
+      no HC é cadastrado como OPERACIONAL.
+    - Atualiza nome (NOME SOCIAL quando preenchido, senão NOME), cargo (CARGO
+      AMAZON, senão CARGO ID LOGISTICS), área, turno (ESCALA REV04) e agência.
+    - Não mexe no status de quem já existe (LS, férias, licença... são do HC) e
+      não sobrescreve área/turno durante LS/VTE.
+    - Quem está no HC e não está na planilha NÃO é apagado: só é listado.
+    - simular=1 devolve a prévia sem gravar nada.
+    """
+    if not current_user.can_edit_dados_cadastrais:
+        return jsonify({"erro": "Sem permissão para importar a base."}), 403
+    fc = get_current_fc()
+    if fc not in RH_ATIVOS_FCS:
+        return jsonify({"erro": "A planilha de RH (ATIVOS) só está liberada para o CWB1."}), 400
+
+    arquivo = request.files.get("arquivo")
+    if not arquivo:
+        return jsonify({"erro": "Envie a planilha de RH (.xlsx)."}), 400
+    simular = _parse_bool(request.form.get("simular") or request.args.get("simular"), default=False)
+
+    try:
+        df = _read_rh_ativos_upload(arquivo)
+    except Exception as e:
+        return jsonify({"erro": f"Erro ao ler a planilha: {str(e)}"}), 400
+
+    col_nome = _col_rh(df, "nome", "nome completo")
+    col_nome_social = _col_rh(df, "nome social")
+    col_login = _col_rh(df, "login")
+    col_cargo_amz = _col_rh(df, "cargo amazon")
+    col_cargo_idl = _col_rh(df, "cargo id logistics", "cargo")
+    col_escala = _col_rh(df, "escala rev04", "escala", "turno")
+    col_area = _col_rh(df, "area que atua rev04", "area que atua", "area")
+    col_agencia = _col_rh(df, "agencia")
+    if not col_nome or not col_login:
+        return jsonify({"erro": "Colunas NOME e LOGIN são obrigatórias na aba ATIVOS."}), 400
+
+    registros = HCGig2.query.all()
+    por_login = {}
+    por_nome = {}
+    nomes_repetidos = set()
+    for r in registros:
+        if r.login:
+            por_login[r.login.strip().lower()] = r
+        chave = _normalizar(r.nome_completo or "")
+        if chave:
+            if chave in por_nome:
+                nomes_repetidos.add(chave)
+            por_nome[chave] = r
+    for chave in nomes_repetidos:
+        por_nome.pop(chave, None)
+
+    inseridos, atualizados, alteracoes = [], [], []
+    sem_mudanca = 0
+    avisos = []
+    vistos_ids = set()
+    logins_planilha = set()
+
+    for idx, row in df.iterrows():
+        linha = idx + 2
+        nome_civil = _valor_rh(row, col_nome)
+        nome = _valor_rh(row, col_nome_social) or nome_civil
+        login = _valor_rh(row, col_login).lower() or None
+        if not nome and not login:
+            continue
+        if not nome:
+            avisos.append(f"Linha {linha}: login '{login}' sem nome - ignorado.")
+            continue
+        if login:
+            if login in logins_planilha:
+                avisos.append(f"Linha {linha}: login '{login}' repetido na planilha - usada só a primeira linha.")
+                continue
+            logins_planilha.add(login)
+
+        cargo_bruto = _valor_rh(row, col_cargo_amz) or _valor_rh(row, col_cargo_idl)
+        cargo = _formatar_cargo(cargo_bruto)
+        area_bruta = _valor_rh(row, col_area)
+        area = (_match_valor_conhecido(area_bruta, AREAS) or area_bruta.upper()) if area_bruta else None
+        turno_bruto = _valor_rh(row, col_escala)
+        turno = (_match_valor_conhecido(turno_bruto, TURNOS) or turno_bruto.upper()) if turno_bruto else None
+        agencia = _valor_rh(row, col_agencia).upper() or None
+
+        item = por_login.get(login) if login else None
+        if item is None:
+            candidato = por_nome.get(_normalizar(nome_civil)) or por_nome.get(_normalizar(nome))
+            # Pelo nome só vale se o cadastro não tem outro login.
+            if candidato and (not candidato.login or not login):
+                item = candidato
+        if item is not None and item.id in vistos_ids:
+            avisos.append(f"Linha {linha}: '{nome}' casou com um cadastro já atualizado por outra linha - ignorado.")
+            continue
+
+        if item is None:
+            novo = HCGig2(
+                nome_completo=nome,
+                login=login,
+                cargo=cargo or "",
+                pit_trainee=_cargo_normalizado(cargo_bruto) == "PIT TRAINEE",
+                area=area,
+                turno=turno,
+                agencia=agencia,
+                status="OPERACIONAL",
+                presente_fc=True,
+            )
+            db.session.add(novo)
+            inseridos.append(novo)
+            if not cargo:
+                avisos.append(f"Linha {linha}: '{nome}' cadastrado sem cargo (CARGO AMAZON vazio).")
+            continue
+
+        vistos_ids.add(item.id)
+        novos = {"nome_completo": nome, "login": login or item.login, "agencia": agencia}
+        if cargo:
+            novos["cargo"] = cargo
+        temporario = item.status in _STATUS_ALOCACAO_TEMPORARIA or bool(item.ls_retorno_data)
+        if not temporario:
+            if area:
+                novos["area"] = area
+            if turno:
+                novos["turno"] = turno
+        mudou = {
+            campo: (getattr(item, campo) or "", valor or "")
+            for campo, valor in novos.items()
+            if (getattr(item, campo) or "") != (valor or "")
+        }
+        if item.status == "Desligado":
+            avisos.append(f"'{item.nome_completo}' ({item.login or 'sem login'}) está Desligado no HC mas aparece em ATIVOS no RH - status não alterado.")
+        if not mudou:
+            sem_mudanca += 1
+            continue
+
+        alteracoes.append({
+            "nome": nome,
+            "login": novos["login"] or "",
+            "campos": {c: {"de": de, "para": para} for c, (de, para) in mudou.items()},
+        })
+        if not simular:
+            _registrar(
+                "edicao",
+                item,
+                "Atualizado pela planilha de RH (ATIVOS): " + ", ".join(mudou.keys()),
+                json.dumps({c: de for c, (de, _) in mudou.items()}, ensure_ascii=False),
+                json.dumps({c: para for c, (_, para) in mudou.items()}, ensure_ascii=False),
+            )
+        for campo, (_, valor) in mudou.items():
+            setattr(item, campo, valor if campo == "cargo" else (valor or None))
+        atualizados.append(item)
+
+    fora_da_planilha = [
+        {"nome": r.nome_completo, "login": r.login or "", "status": r.status}
+        for r in registros
+        if r.id not in vistos_ids and r.status != "Desligado"
+    ]
+
+    resumo = {
+        "simulacao": simular,
+        "inseridos": len(inseridos),
+        "atualizados": len(atualizados),
+        "sem_mudanca": sem_mudanca,
+        "novos": [{"nome": n.nome_completo, "login": n.login or "", "cargo": n.cargo,
+                   "area": n.area or "", "turno": n.turno or ""} for n in inseridos][:200],
+        "alteracoes": alteracoes[:300],
+        "total_alteracoes": len(alteracoes),
+        "fora_da_planilha": sorted(fora_da_planilha, key=lambda x: _normalizar(x["nome"]))[:300],
+        "total_fora_da_planilha": len(fora_da_planilha),
+        "avisos": avisos[:100],
+    }
+
+    if simular:
+        db.session.rollback()
+        resumo["mensagem"] = "Prévia da planilha de RH - nada foi gravado."
+        return jsonify(resumo)
+
+    try:
+        db.session.flush()
+        for novo in inseridos:
+            _registrar("adicao", novo, "Cadastrado pela planilha de RH (ATIVOS)")
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"erro": f"Erro ao gravar: {str(e)}"}), 500
+
+    resumo["mensagem"] = (
+        f"Base {fc} atualizada pela planilha de RH: {len(inseridos)} novo(s), "
+        f"{len(atualizados)} atualizado(s)."
+    )
+    return jsonify(resumo)
 
 
 @hc_bp.route("/api/hc/import", methods=["POST"])

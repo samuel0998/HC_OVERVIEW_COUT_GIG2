@@ -43,6 +43,12 @@
             Importar Agências
             <input id="arquivoImportAgencias" type="file" accept=".csv,.xlsx,.xls">
         </label>
+        {% if rh_ativos_liberado %}
+        <label class="btn file-btn" title="Planilha GESTÃO DE HEADCOUNT - RH, aba ATIVOS">
+            Atualizar base RH (ATIVOS)
+            <input id="arquivoImportRH" type="file" accept=".xlsx,.xlsm,.xls,.csv">
+        </label>
+        {% endif %}
         {% endif %}
         <button id="btnExportarLC" class="btn">Exportar LC Excel</button>
         <label class="btn file-btn">
@@ -53,6 +59,7 @@
     <div id="mensagem" class="mensagem"></div>
     <div id="erros-import"></div>
     <div id="erros-import-agencias"></div>
+    <div id="relatorio-import-rh"></div>
     <div id="erros-import-lc"></div>
     <div class="table-wrap">
         <table class="grid-fixo">

@@ -589,6 +589,75 @@ arquivoImportAgencias?.addEventListener("change", async () => {
   arquivoImportAgencias.value = "";
 });
 
+// ── Planilha de RH (aba ATIVOS) - só CWB1: prévia, confirmação, grava ────
+const arquivoImportRH = document.getElementById("arquivoImportRH");
+const CAMPO_RH_LABEL = { nome_completo: "Nome", login: "Login", cargo: "Cargo", area: "Área", turno: "Turno", agencia: "Agência" };
+
+async function _enviarPlanilhaRH(file, simular) {
+  const formData = new FormData();
+  formData.append("arquivo", file);
+  formData.append("simular", simular ? "1" : "0");
+  const res = await fetch("/api/hc/import-rh-ativos", { method: "POST", body: formData });
+  const data = await res.json().catch(() => ({ erro: "Resposta inválida do servidor." }));
+  return { ok: res.ok, data };
+}
+
+function _renderRelatorioRH(data) {
+  const container = document.getElementById("relatorio-import-rh");
+  if (!container) return;
+  const bloco = (titulo, itens, total, cor) => itens && itens.length ? `
+    <details style="margin-top:8px"><summary style="cursor:pointer;color:${cor};font-weight:600">${titulo} (${total ?? itens.length})</summary>
+      <ul style="margin:6px 0 0 0;padding-left:18px;font-size:13px;max-height:260px;overflow:auto">${itens.join("")}</ul>
+    </details>` : "";
+  const novos = (data.novos || []).map(n =>
+    `<li>${_esc(n.nome)} (${_esc(n.login || "sem login")}) - ${_esc(n.cargo)} · ${_esc(n.area)} · ${_esc(n.turno)}</li>`);
+  const alteracoes = (data.alteracoes || []).map(a =>
+    `<li>${_esc(a.nome)} (${_esc(a.login || "sem login")}): ${Object.entries(a.campos).map(([c, v]) =>
+      `${CAMPO_RH_LABEL[c] || c} <s>${_esc(v.de || "vazio")}</s> → <b>${_esc(v.para || "vazio")}</b>`).join("; ")}</li>`);
+  const fora = (data.fora_da_planilha || []).map(f =>
+    `<li>${_esc(f.nome)} (${_esc(f.login || "sem login")}) - ${_esc(f.status)}</li>`);
+  const avisos = (data.avisos || []).map(a => `<li>${_esc(a)}</li>`);
+  container.innerHTML = `
+    <div style="margin-top:12px;padding:12px 16px;background:#eff6ff;border:2px solid #3b82f6;border-radius:8px;">
+      <strong style="color:#1d4ed8;">${_esc(data.mensagem || "")}</strong>
+      ${bloco("Novos cadastros", novos, data.inseridos, "#15803d")}
+      ${bloco("Alterações", alteracoes, data.total_alteracoes, "#1d4ed8")}
+      ${bloco("No HC mas fora da planilha de RH (não foram apagados - conferir)", fora, data.total_fora_da_planilha, "#c2410c")}
+      ${bloco("Avisos", avisos, avisos.length, "#7c2d12")}
+    </div>`;
+}
+
+arquivoImportRH?.addEventListener("change", async () => {
+  const file = arquivoImportRH.files[0];
+  if (!file) return;
+  try {
+    showMessage("Lendo a planilha de RH (prévia, nada é gravado ainda)...");
+    const previa = await _enviarPlanilhaRH(file, true);
+    if (!previa.ok) return showMessage(previa.data.erro || "Erro ao ler a planilha de RH.", true);
+    _renderRelatorioRH(previa.data);
+
+    const d = previa.data;
+    const confirmou = confirm(
+      `Planilha de RH (ATIVOS):\n\n` +
+      `• ${d.inseridos} novo(s) cadastro(s)\n` +
+      `• ${d.atualizados} colaborador(es) com alteração\n` +
+      `• ${d.sem_mudanca} sem mudança\n` +
+      `• ${d.total_fora_da_planilha} no HC e fora da planilha (não serão apagados)\n\n` +
+      `Confira o detalhe abaixo da barra. Gravar as mudanças?`
+    );
+    if (!confirmou) return showMessage("Importação da planilha de RH cancelada - nada foi gravado.");
+
+    showMessage("Gravando a planilha de RH...");
+    const final = await _enviarPlanilhaRH(file, false);
+    if (!final.ok) return showMessage(final.data.erro || "Erro ao gravar a planilha de RH.", true);
+    _renderRelatorioRH(final.data);
+    showMessage(final.data.mensagem);
+    carregarTabela();
+  } finally {
+    arquivoImportRH.value = "";
+  }
+});
+
 // Importar LC Excel
 arquivoImportLC.addEventListener("change", async () => {
   const file = arquivoImportLC.files[0];
