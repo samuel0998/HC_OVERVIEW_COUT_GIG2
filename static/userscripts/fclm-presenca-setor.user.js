@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.3
+// @version      1.6.4
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -76,8 +76,11 @@
     let foto = '';
     if (img) { try { foto = new URL(img, BASE).href; } catch (e) { foto = ''; } }
     // Consultado pelo login, a página ainda cita o ID numérico do FCLM nos links (employeeId=...).
-    const mId = html.match(/employeeId=(\d{5,})/);
-    return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto, empId: mId ? mId[1] : '' };
+    // A página também cita o ID de quem está logado no FCLM; fica o que mais se repete.
+    const cont = {};
+    for (const m of html.matchAll(/employeeId=(\d{5,})/g)) cont[m[1]] = (cont[m[1]] || 0) + 1;
+    const empIds = Object.keys(cont).sort((a, b) => cont[b] - cont[a]);
+    return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto, empId: empIds[0] || '', empIds };
   }
   // Ficha do Tree: tudo o que o script sabe de UMA pessoa, já resumido.
   // fetchText(url) -> texto; fetchFoto(url) -> dataURL ('' se não der).
@@ -432,12 +435,17 @@
         const last = fs[fs.length - 1];
         const lastClock = ck[ck.length - 1];
         return {
-          hc_id: c.hc_id, login: c.login, fclm_id: td.empId || '', mapeamento: !!c.mapeamento, presente: fs.length > 0 || ck.length > 0,
+          hc_id: c.hc_id, login: c.login, fclm_id: td.empId || '', empIds: td.empIds || [], mapeamento: !!c.mapeamento, presente: fs.length > 0 || ck.length > 0,
           no_relogio: !!(lastClock && /on-clock/.test(lastClock.cls)),
           setor: last ? (SEC_BY_NAME[last.proc] || 'Indireto / Suporte') : '', processo: last ? last.proc : '', funcao: last ? last.fn : '', ultimo_fim: last ? last.end : '',
         };
       }, (d, n) => { hcMsg = `Verificando ${lista.turno} no FCLM… ${d}/${n} logins`; mostrarStatus(); });
       const resultados = res.map((r, i) => (r && r.error) ? { hc_id: todos[i].hc_id, login: todos[i].login, mapeamento: !!todos[i].mapeamento, presente: false, erro: r.error } : r);
+      // ID que aparece na página de vários logins não é da pessoa (é de quem está
+      // logado no FCLM): ignora e fica com o próximo ID da página; repetido = vazio.
+      const paginas = {};
+      resultados.forEach((r) => (r.empIds || []).forEach((x) => { paginas[x] = (paginas[x] || 0) + 1; }));
+      resultados.forEach((r) => { r.fclm_id = (r.empIds || []).find((x) => paginas[x] === 1) || ''; delete r.empIds; });
       const ok = await hcRequest('POST', '/api/fclm/verificacao', { fc: cfg.hcFc, turno: lista.turno, resultados });
       // O painel só mostra os AA/PIT; os de mapeamento serviram para casar o ID.
       verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados: resultados.filter((r) => !r.mapeamento), semLogin: lista.sem_login || 0, at: new Date(),

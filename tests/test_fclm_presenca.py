@@ -102,6 +102,23 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
         self.assertTrue(r["por_id"][2]["he"])
 
+    def test_nome_com_erro_de_digitacao_do_fclm(self):
+        hc = [_hc(1, "Arthur Filipe Da Silva Pereira", "INBOUND", login="filipeaj"),
+              _hc(2, "Charlene Coelho Raposo", "C-RET", turno="ADM", login="ccoelhor"),
+              _hc(3, "Arthur Silva", "INBOUND", login="asilva")]
+        fclm = [{"nome": "FILIPE DA SILVA PREIRA,ARTHUR", "setor": "Inbound"},
+                {"nome": "COELHO RAPOSOS,CHARLENE", "setor": "C-RET"}]
+        r = auditar_presenca(hc, fclm, "BLUE DAY")
+        self.assertEqual(r["fclm_sem_hc"], [])
+        self.assertTrue(r["por_id"][1]["presente"])
+
+    def test_id_repetido_em_varios_logins_e_ignorado(self):
+        hc = [_hc(1, "Joao Silva", "INBOUND", login="jsilva"), _hc(2, "Maria Souza", "INBOUND", login="msouza")]
+        verif = [{"hc_id": 1, "login": "jsilva", "fclm_id": "777", "presente": True},
+                 {"hc_id": 2, "login": "msouza", "fclm_id": "777", "presente": True}]
+        r = auditar_presenca(hc, [{"nome": "OUTRO,Nome", "fclm_id": "777", "setor": "Inbound"}], "BLUE DAY", verificacao=verif)
+        self.assertEqual(r["casados_por_login"], 0)
+
     def test_login_primeiro_e_nome_so_para_quem_sobrou(self):
         hc = [_hc(1, "Joao Silva", "INBOUND", login="jsilva"), _hc(2, "Maria Souza", "INBOUND", login="msouza")]
         verif = [{"hc_id": 1, "login": "jsilva", "fclm_id": "111", "presente": True, "setor": "Inbound"}]

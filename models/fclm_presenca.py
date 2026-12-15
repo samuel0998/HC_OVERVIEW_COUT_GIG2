@@ -187,14 +187,65 @@ def tokens_nome(nome):
 
 
 def _casar_por_nome(tokens_fclm, candidatos):
-    """candidatos: lista de (tokens_hc, colaborador). Só devolve match único."""
+    """candidatos: lista de (tokens_hc, colaborador). Só devolve match único.
+
+    Todas as palavras do nome mais curto precisam aparecer no outro (iguais ou
+    com 1 letra de diferença: o FCLM tem erros como "PREIRA" e "RAPOSOS").
+    Entre os que servem, vence quem tem mais palavras em comum; empate = ninguém.
+    """
     if len(tokens_fclm) < 2:
         return None
-    achados = [c for toks, c in candidatos if tokens_fclm <= toks]
-    if not achados:
-        # FCLM às vezes traz o nome mais completo que o cadastro do HC.
-        achados = [c for toks, c in candidatos if len(toks) >= 2 and toks <= tokens_fclm]
-    return achados[0] if len(achados) == 1 else None
+    melhores, melhor_nota = [], None
+    for toks, c in candidatos:
+        if len(toks) < 2:
+            continue
+        menor, maior = (tokens_fclm, toks) if len(tokens_fclm) <= len(toks) else (toks, tokens_fclm)
+        if not _contido_aproximado(menor, maior):
+            continue
+        exatas = len(tokens_fclm & toks)
+        nota = (len(menor), exatas)
+        if melhor_nota is None or nota > melhor_nota:
+            melhores, melhor_nota = [c], nota
+        elif nota == melhor_nota:
+            melhores.append(c)
+    return melhores[0] if len(melhores) == 1 else None
+
+
+def _uma_letra_de_diferenca(a, b):
+    """Distância de edição <= 1 (troca, inclusão ou remoção de uma letra)."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    curto, longo = (a, b) if len(a) < len(b) else (b, a)
+    i = j = 0
+    pulou = False
+    while i < len(curto) and j < len(longo):
+        if curto[i] == longo[j]:
+            i += 1
+            j += 1
+        elif pulou:
+            return False
+        else:
+            pulou = True
+            j += 1
+    return True
+
+
+def _contido_aproximado(menor, maior):
+    """Cada palavra de `menor` casa (igual ou com 1 letra de diferença) com uma
+    palavra diferente de `maior`."""
+    if len(menor) < 2:
+        return False
+    livres = list(maior)
+    for t in sorted(menor, key=len, reverse=True):
+        par = next((x for x in livres if x == t), None) or next((x for x in livres if _uma_letra_de_diferenca(t, x)), None)
+        if par is None:
+            return False
+        livres.remove(par)
+    return True
 
 
 def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
@@ -230,7 +281,13 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         except (TypeError, ValueError):
             alvo_v = None
         if fid and alvo_v is not None:
-            por_fclm_id[fid] = alvo_v
+            # Mesmo ID para logins diferentes = o script pegou o ID errado
+            # (ex.: o de quem está logado no FCLM). Ignora esse ID.
+            if fid in por_fclm_id and por_fclm_id[fid] is not alvo_v:
+                por_fclm_id[fid] = None
+            elif fid not in por_fclm_id:
+                por_fclm_id[fid] = alvo_v
+    por_fclm_id = {k: v for k, v in por_fclm_id.items() if v is not None}
     # Pedido do usuário: validar por LOGIN (login do retrato ou ID do FCLM
     # anotado pela verificação); quem não casar assim tenta pelo NOME.
 

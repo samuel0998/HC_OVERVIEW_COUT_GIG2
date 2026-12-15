@@ -4761,6 +4761,65 @@ def resolver_rh_ticket(ticket_id):
     })
 
 
+@hc_bp.route("/api/hc/<int:item_id>/auditoria-fclm/aplicar", methods=["POST"])
+@login_required
+def aplicar_status_auditoria_fclm(item_id):
+    """Aplica VTO (falta confirmada) ou VTE (HE confirmada) a partir da auditoria
+    do FCLM no Tree. Mesma regra do ticket de RH: começa agora e volta sozinho
+    para OPERACIONAL em 12h (VTE restaura setor/escala de origem)."""
+    if not current_user.can_edit:
+        return jsonify({"erro": "Sem permissão para aplicar status."}), 403
+    hc = HCGig2.query.get_or_404(item_id)
+    data = request.get_json() or {}
+    tipo = (data.get("acao") or "").strip().upper()
+    if tipo not in ("VTE", "VTO"):
+        return jsonify({"erro": "Ação inválida (use VTE ou VTO)."}), 400
+    if hc.status in ("LS", "Licença", "Férias", "Desligado") or getattr(hc, "ls_site_origem", None):
+        return jsonify({"erro": f"{hc.nome_completo} está com status {hc.status}; ajuste no List antes."}), 409
+    if hc.status in ("VTE", "VTO") or hc.status_agendado in ("VTE", "VTO"):
+        return jsonify({"erro": "O colaborador já possui um VTE/VTO ativo ou agendado."}), 409
+
+    area_destino = turno_destino = None
+    if tipo == "VTE":
+        area_destino = _match_valor_conhecido(data.get("area") or "", AREAS) or hc.area
+        turno_destino = _match_valor_conhecido(data.get("turno") or "", TURNOS)
+        if not turno_destino:
+            return jsonify({"erro": "Informe o turno em que a HE foi feita."}), 422
+
+    inicio = datetime.utcnow()
+    fim = inicio + timedelta(hours=12)
+    dados_ant = json.dumps(_dados_status_temporario(hc))
+    hc.status_temporario_inicio = inicio
+    hc.status_temporario_fim = fim
+    hc.status_agendado = None
+    hc.data_inicio_ausencia = None
+    if tipo == "VTE":
+        hc.vte_area_origem = hc.area
+        hc.vte_turno_origem = hc.turno
+        hc.vte_area_destino = area_destino
+        hc.vte_turno_destino = turno_destino
+        hc.area = area_destino
+        hc.turno = turno_destino
+    else:
+        hc.vte_area_origem = None
+        hc.vte_turno_origem = None
+        hc.vte_area_destino = None
+        hc.vte_turno_destino = None
+    hc.status = tipo
+
+    fim_local = fim.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("America/Sao_Paulo"))
+    descricao = f"Auditoria FCLM: status → {tipo}"
+    if tipo == "VTE":
+        descricao += (f"; setor/escala: {hc.vte_area_origem or '-'} / {hc.vte_turno_origem or '-'}"
+                      f" → {hc.area or '-'} / {hc.turno or '-'}")
+    descricao += f"; retorno automático para OPERACIONAL em {fim_local.strftime('%d/%m/%Y %H:%M')}"
+    _registrar("edicao_status", hc, descricao, dados_ant=dados_ant,
+               dados_nov=json.dumps(_dados_status_temporario(hc)))
+    db.session.commit()
+    return jsonify({"mensagem": f"{tipo} aplicado para {hc.nome_completo}. Volta para OPERACIONAL em "
+                                f"{fim_local.strftime('%d/%m %H:%M')}.", "colaborador": hc.to_dict()})
+
+
 # ── API: Dashboard ─────────────────────────────────────────────
 
 

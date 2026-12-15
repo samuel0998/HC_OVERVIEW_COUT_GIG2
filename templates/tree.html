@@ -98,7 +98,7 @@ let draggedAreaOrigem = null;
 
 const STATUS_BADGE_CLASS = { OPERACIONAL: 'operacional', 'Treinamento': 'treinamento', 'Ausência': 'ausencia', 'LS': 'ls' };
 
-// ── Auditoria FCLM (só leitura: nada aqui altera o status real) ──
+// ── Auditoria FCLM: mostra o que o FCLM vê; o status só muda pelos botões (com confirmação) ──
 let auditoriaLigada = false;
 let auditoria = null;          // payload de /api/hc/tree/auditoria-fclm
 let filtroAuditoria = '';      // '' | 'Faltas' | 'LS detectado' | 'Presentes'
@@ -167,7 +167,7 @@ function renderizarPainelAuditoria() {
         + (v
             ? `<br>Verificação por login de ${escFclm(auditoria.turno)}: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.ids_fclm ? ` · ID do FCLM casado em ${v.ids_fclm} login(s)` : ''}${v.erros ? ` · ${v.erros} consulta(s) com erro (não contam como falta)` : ''}`
             : `<br>Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas abaixo vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.`);
-    const pessoa = (p) => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login || '')} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}${p.fonte === 'login' ? ' · <em>confirmado pelo login</em>' : ' · <em>só pelo nome</em>'}</li>`;
+    const pessoa = (p) => `<li>${linkFicha(p)} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}${p.fonte === 'login' ? ' · <em>confirmado pelo login</em>' : ' · <em>só pelo nome</em>'}${botoesAcaoAuditoria(p, 'falta')}</li>`;
     painel.innerHTML = `
         <div class="fclm-kpis">
             <div><span>Presentes no FCLM</span><strong>${auditoria.total_fclm}</strong></div>
@@ -179,15 +179,81 @@ function renderizarPainelAuditoria() {
         </div>
         ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno) + ' (só AA e PIT operacionais)', auditoria.faltas, pessoa)}
         ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}</li>`)}
+            p => `<li>${linkFicha(p)} · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}${botoesAcaoAuditoria(p, 'ls')}</li>`)}
         ${listaAuditoriaHtml('HE: de outro turno trabalhando fora da própria escala/horário', auditoria.he || [],
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} · <em>${escFclm(p.motivo_turno)}</em> · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
+            p => `<li>${linkFicha(p)} · ${escFclm(p.turno)} · <em>${escFclm(p.motivo_turno)}</em> · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}${botoesAcaoAuditoria(p, 'he')}</li>`)}
         ${listaAuditoriaHtml('No próprio turno pela escala (terminando o turno anterior ou chegando)', auditoria.turno_anterior || [],
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} · ${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
         ${listaAuditoriaHtml('De outro turno sem horário configurado (ADM ou turno sem shift)', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
         ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem cadastro no HC (não casou nem pelo login nem pelo nome)' : 'Presentes no FCLM sem cadastro no HC (nome não casou: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
             p => `<li><strong>${escFclm(p.nome)}</strong> · ${escFclm(p.fclm_id)} · ${escFclm(p.setor)} · ${escFclm(p.processo)} · gestor ${escFclm(p.gestor)}</li>`)}`;
+}
+// Nome + login clicável: abre a ficha para validar antes de aplicar o status.
+function linkFicha(p) {
+    return `<a href="#" class="fclm-link" onclick="event.preventDefault(); abrirFichaId(${Number(p.id)})"><strong>${escFclm(p.nome_completo)}</strong>${p.login ? ' · ' + escFclm(p.login) : ''}</a>`;
+}
+function botoesAcaoAuditoria(p, tipo) {
+    if (!podeMover || !p || !p.id) return '';
+    const id = Number(p.id);
+    if (tipo === 'falta') {
+        if (p.status !== 'OPERACIONAL') return '';
+        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('Ausência', ${id})">Ausência</button>`
+            + `<button class="btn btn-sm" onclick="aplicarAuditoria('VTO', ${id})">VTO</button></span>`;
+    }
+    if (tipo === 'ls') {
+        if (p.ls_registrado || !p.area_fclm) return '';
+        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('LS', ${id})">Aplicar LS → ${escFclm(p.area_fclm)}</button></span>`;
+    }
+    if (tipo === 'he') {
+        if (p.status === 'VTE') return ' · <em>VTE já aplicado</em>';
+        const destino = p.area_fclm || p.area || '';
+        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('VTE', ${id})">Confirmar VTE → ${escFclm(destino)} · ${escFclm(auditoria.turno)}</button></span>`;
+    }
+    return '';
+}
+function pessoaAuditoria(id) {
+    if (!auditoria || !auditoria.disponivel) return null;
+    const listas = [auditoria.faltas, auditoria.ls_detectados, auditoria.he, auditoria.turno_anterior, auditoria.outro_turno];
+    for (const l of listas) { const p = (l || []).find(x => Number(x.id) === Number(id)); if (p) return p; }
+    return null;
+}
+// Faltas → Ausência (só hoje) ou VTO (12h); LS → setor do FCLM, volta na virada
+// do turno; HE → VTE para o setor do FCLM e o turno do Tree, volta em 12h.
+async function aplicarAuditoria(acao, id) {
+    const p = pessoaAuditoria(id) || {};
+    const item = acharItem(id) || p;
+    const nome = item.nome_completo || p.nome_completo || ('#' + id);
+    const turno = auditoria ? auditoria.turno : treeTurno.value;
+    let url, metodo, corpo, pergunta;
+    if (acao === 'Ausência') {
+        pergunta = `Aplicar AUSÊNCIA para ${nome}?\nSai da capacidade só hoje e volta para OPERACIONAL amanhã.`;
+        url = `/api/hc/${id}`; metodo = 'PUT'; corpo = { status: 'Ausência' };
+    } else if (acao === 'VTO') {
+        pergunta = `Aplicar VTO para ${nome}?\nVolta para OPERACIONAL sozinho em 12 h.`;
+        url = `/api/hc/${id}/auditoria-fclm/aplicar`; metodo = 'POST'; corpo = { acao: 'VTO' };
+    } else if (acao === 'LS') {
+        const area = p.area_fclm;
+        pergunta = `Aplicar LS de ${nome}: ${p.area_origem || item.area} → ${area} (${turno})?\nVolta para o setor de origem na virada do turno.`;
+        url = `/api/hc/${id}`; metodo = 'PUT';
+        corpo = { status: 'LS', ls_area_destino: area, ls_retorno_data: new Date().toLocaleDateString('sv-SE'), turno: item.turno || turno };
+    } else if (acao === 'VTE') {
+        const area = p.area_fclm || p.area || item.area;
+        pergunta = `Confirmar VTE de ${nome}?\n${item.area || p.area} / ${item.turno || p.turno} → ${area} / ${turno}\nVolta para o setor e a escala de origem em 12 h.`;
+        url = `/api/hc/${id}/auditoria-fclm/aplicar`; metodo = 'POST'; corpo = { acao: 'VTE', area, turno };
+    } else return;
+    if (!confirm(pergunta)) return;
+    try {
+        const res = await fetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { alert(data.erro || 'Não deu para aplicar o status.'); return; }
+        if (data.mensagem) alert(data.mensagem);
+        fecharFicha();
+        carregarTree();
+    } catch (err) {
+        console.error(err);
+        alert('Erro de comunicação ao aplicar o status.');
+    }
 }
 async function carregarAuditoria() {
     if (!auditoriaLigada) return;
@@ -245,9 +311,11 @@ function iniciais(nome) {
 function acharItem(id) {
     return Object.values(dadosAreas).flat().find(i => i.id === id) || null;
 }
+function abrirFichaId(id) { abrirFicha(null, id); }
 function abrirFicha(e, id) {
-    if (e.target.closest('button, a')) return;
-    const item = acharItem(id);
+    if (e && e.target.closest('button, a')) return;
+    // De outro turno (HE) a pessoa não está no Tree aberto: usa o resumo da auditoria.
+    const item = acharItem(id) || pessoaAuditoria(id);
     if (!item) return;
     fichaItem = item;
     const a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(id)] || null) : null;
@@ -285,11 +353,21 @@ function abrirFicha(e, id) {
             ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
             ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: ${escFclm(a.motivo_turno)} · última atividade ${escFclm(a.hora_atividade)}</span>`
                 : a.situacao_turno === 'turno_anterior' ? `${escFclm(a.motivo_turno)} (fim ${escFclm(a.fim_turno)})` : ''],
-        ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`;
+            ['Aplicar', acoesFicha(item, a)],
+        ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`
+          + (acoesFicha(item, a) ? `<div>Aplicar</div><div>${acoesFicha(item, a)}</div>` : '');
     }
     document.getElementById('fichaModal').classList.remove('hidden');
     document.addEventListener('keydown', fecharFichaEsc);
     carregarFichaVivo();
+}
+function acoesFicha(item, a) {
+    if (!a) return '';
+    const base = Object.assign({}, item, a, { id: item.id, status: item.status });
+    if (!a.presente) return botoesAcaoAuditoria(base, 'falta');
+    if (a.situacao_turno === 'he') return botoesAcaoAuditoria(base, 'he');
+    if (a.ls_detectado) return botoesAcaoAuditoria(base, 'ls');
+    return '';
 }
 function fecharFicha() {
     document.getElementById('fichaModal').classList.add('hidden');
@@ -734,6 +812,10 @@ async function treeDrop(e, areaDestino) {
 .fclm-lista { border-top: 1px solid var(--border); padding: 8px 0; }
 .fclm-lista summary { cursor: pointer; font-weight: bold; color: var(--primary); display: flex; align-items: center; gap: 6px; }
 .fclm-lista ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; max-height: 260px; overflow: auto; }
+.fclm-lista li { margin: 3px 0; }
+.fclm-link { color: inherit; text-decoration: underline dotted; }
+.fclm-acoes { display: inline-flex; gap: 4px; margin-left: 6px; }
+.fclm-acoes .btn { padding: 1px 8px; font-size: 12px; }
 
 @media (max-width: 700px) {
     .tree-area-col { min-width: 220px; }
