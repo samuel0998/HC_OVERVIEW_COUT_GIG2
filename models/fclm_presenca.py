@@ -139,6 +139,19 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
             por_login[c.login.strip().lower()] = c
         candidatos.append((tokens_nome(c.nome_completo), c))
 
+    # ID numérico do FCLM -> colaborador, anotado pela verificação login a login.
+    # O retrato geral não traz login: com isso casa mesmo quando o nome difere.
+    por_id_hc = {c.id: c for c in colaboradores}
+    por_fclm_id = {}
+    for r in verificacao or []:
+        fid = str(r.get("fclm_id") or "").strip()
+        try:
+            alvo_v = por_id_hc.get(int(r.get("hc_id")))
+        except (TypeError, ValueError):
+            alvo_v = None
+        if fid and alvo_v is not None:
+            por_fclm_id[fid] = alvo_v
+
     casados = {}  # id_hc -> pessoa FCLM
     fclm_sem_hc = []
     for p in pessoas_fclm:
@@ -146,6 +159,8 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
         login = str(p.get("login") or "").strip().lower()
         if login:
             alvo = por_login.get(login)
+        if alvo is None:
+            alvo = por_fclm_id.get(str(p.get("fclm_id") or "").strip())
         if alvo is None:
             alvo = _casar_por_nome(tokens_nome(p.get("nome")), candidatos)
         if alvo is None or alvo.id in casados:
@@ -177,8 +192,13 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
         if v is not None:
             fonte = "login"
             # Login com atividade no FCLM vale mais que o nome do retrato geral.
+            # Se o retrato também casou (pelo ID ou nome), mantém os dados dele
+            # (UPH, gestor, horas) - a presença vem do login.
+            retrato = p
             p = None
-            if v.get("presente"):
+            if v.get("presente") and retrato is not None:
+                p = dict(retrato, no_relogio=bool(v.get("no_relogio")), ultimo_fim=v.get("ultimo_fim") or "")
+            elif v.get("presente"):
                 p = {
                     "setor": v.get("setor") or "",
                     "processo": v.get("processo") or "",

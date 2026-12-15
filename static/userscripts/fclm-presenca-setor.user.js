@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.0
+// @version      1.6.1
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -73,7 +73,9 @@
     const img = Array.from(doc.querySelectorAll('img')).map((i) => i.getAttribute('src') || '').find((src) => /badge|photo|picture|avatar|employee/i.test(src));
     let foto = '';
     if (img) { try { foto = new URL(img, BASE).href; } catch (e) { foto = ''; } }
-    return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto };
+    // Consultado pelo login, a página ainda cita o ID numérico do FCLM nos links (employeeId=...).
+    const mId = html.match(/employeeId=(\d{5,})/);
+    return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto, empId: mId ? mId[1] : '' };
   }
   // Ficha do Tree: tudo o que o script sabe de UMA pessoa, já resumido.
   // fetchText(url) -> texto; fetchFoto(url) -> dataURL ('' se não der).
@@ -176,7 +178,9 @@
       GM_setValue('fclmDet_req', Object.assign({ id, ts: Date.now() }, pedido));
     });
     window.addEventListener('message', async (ev) => {
-      if (ev.source !== window || ev.origin !== location.origin) return;
+      // No sandbox do Tampermonkey o `window` do script não é o objeto da página:
+      // comparar ev.source descartava todo pedido. Vale a origem + o tipo da mensagem.
+      if (ev.origin !== location.origin) return;
       const m = ev.data || {};
       if (m.tipo === 'hc-fclm-ping') { window.postMessage({ tipo: 'hc-fclm-pong', versao: GM_info.script.version }, location.origin); return; }
       if (m.tipo !== 'hc-fclm-detalhe' || !m.pedido) return;
@@ -403,22 +407,27 @@
       const q = `/api/fclm/turno-atual?fc=${encodeURIComponent(cfg.hcFc)}${cfg.hcTurno ? '&turno=' + encodeURIComponent(cfg.hcTurno) : ''}`;
       const lista = await hcRequest('GET', q);
       const colabs = lista.colaboradores || [];
+      // Fora do AA/PIT: consultados só para casar o ID do FCLM com o login (não contam falta).
+      const mapear = (lista.mapear || []).map((c) => Object.assign({}, c, { mapeamento: true }));
+      const todos = colabs.concat(mapear);
       const range = lastHoursRange(14);
-      const res = await pool(colabs, async (c) => {
+      const res = await pool(todos, async (c) => {
         const td = await loadSegments(c.login, range);
         const fs = td.segs.filter((x) => x.type === 'function');
         const ck = td.segs.filter((x) => x.type === 'clock');
         const last = fs[fs.length - 1];
         const lastClock = ck[ck.length - 1];
         return {
-          hc_id: c.hc_id, login: c.login, presente: fs.length > 0 || ck.length > 0,
+          hc_id: c.hc_id, login: c.login, fclm_id: td.empId || '', mapeamento: !!c.mapeamento, presente: fs.length > 0 || ck.length > 0,
           no_relogio: !!(lastClock && /on-clock/.test(lastClock.cls)),
           setor: last ? (SEC_BY_NAME[last.proc] || 'Indireto / Suporte') : '', processo: last ? last.proc : '', funcao: last ? last.fn : '', ultimo_fim: last ? last.end : '',
         };
       }, (d, n) => { hcMsg = `Verificando ${lista.turno} no FCLM… ${d}/${n} logins`; mostrarStatus(); });
-      const resultados = res.map((r, i) => (r && r.error) ? { hc_id: colabs[i].hc_id, login: colabs[i].login, presente: false, erro: r.error } : r);
+      const resultados = res.map((r, i) => (r && r.error) ? { hc_id: todos[i].hc_id, login: todos[i].login, mapeamento: !!todos[i].mapeamento, presente: false, erro: r.error } : r);
       const ok = await hcRequest('POST', '/api/fclm/verificacao', { fc: cfg.hcFc, turno: lista.turno, resultados });
-      verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados, semLogin: lista.sem_login || 0, at: new Date() };
+      // O painel só mostra os AA/PIT; os de mapeamento serviram para casar o ID.
+      verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados: resultados.filter((r) => !r.mapeamento), semLogin: lista.sem_login || 0, at: new Date(),
+        ids: resultados.filter((r) => r.fclm_id).length, total: resultados.length };
       hcMsg = `<span class="ok">HC: ${esc(ok.mensagem)}</span>`;
       renderVerif();
     } catch (e) { hcMsg = `<span class="bad">Verificação: ${esc(e.message)}</span>`; }
@@ -432,7 +441,7 @@
     // Sem sessão no HC a lista vem só com login (sem nome/área).
     const linha = (r) => { const c = byId[r.hc_id] || {}; return `<div class="p"><span class="n" title="${esc(c.area || '')}">${c.nome ? esc(c.nome) + ' · ' : ''}${esc(r.login)}</span><span class="r">${esc(c.area || '')}</span></div>`; };
     let h = `<div class="col" id="fps-verif"><h3 style="background:#0b6b3a"><span>Verificação ${esc(verif.turno)} (${fHM(verif.at)})</span><span>${verif.resultados.length - faltas.length - erros.length}/${verif.resultados.length}</span></h3>`;
-    h += `<div class="proc" style="font-weight:400">Turno: ${esc(verif.fonte)}. Sem atividade no FCLM nas últimas 14 h = possível falta (ou login diferente no FCLM).</div>`;
+    h += `<div class="proc" style="font-weight:400">Turno: ${esc(verif.fonte)}. Sem atividade no FCLM nas últimas 14 h = possível falta (ou login diferente no FCLM). ID do FCLM achado em ${verif.ids} de ${verif.total} login(s) consultados.</div>`;
     h += `<div class="proc"><span>Sem atividade no FCLM</span><span>${faltas.length}</span></div>` + faltas.map(linha).join('');
     if (erros.length) h += `<div class="proc"><span>Erro na consulta (não conta como falta)</span><span>${erros.length}</span></div>` + erros.map(linha).join('');
     const semLogin = Array.isArray(verif.semLogin) ? verif.semLogin : [];

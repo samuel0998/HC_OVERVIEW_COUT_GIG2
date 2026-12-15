@@ -195,6 +195,15 @@ def turno_atual_para_fclm():
     ]
     com_login = [c for c in lista if c["login"]]
     sem_login = [c["nome"] for c in lista if not c["login"]]
+    # Demais OPERACIONAIS do turno com login (PA, Lead...): o script consulta só
+    # para anotar o ID do FCLM e casar o retrato pelo login; não contam falta.
+    ids_lista = {c["hc_id"] for c in lista}
+    mapear = [
+        {"hc_id": c.id, "login": c.login.strip()}
+        for c in colaboradores
+        if c.id not in ids_lista and (c.login or "").strip() and c.status in ("OPERACIONAL", "Treinamento", "LS")
+        and (c.turno or "").strip().upper() in (turno, "ADM")
+    ]
     if modo == "anonimo":
         # Chamada sem sessão: só o mínimo para o script consultar o FCLM.
         com_login = [{"hc_id": c["hc_id"], "login": c["login"]} for c in com_login]
@@ -206,6 +215,7 @@ def turno_atual_para_fclm():
         "turnos": TURNOS_OPERACIONAIS,
         "acesso": modo,
         "colaboradores": com_login,
+        "mapear": mapear,
         "sem_login": sem_login,
     })
 
@@ -244,6 +254,8 @@ def receber_verificacao_fclm():
             "funcao": str(r.get("funcao") or "")[:100],
             "ultimo_fim": str(r.get("ultimo_fim") or "")[:40],
             "erro": str(r.get("erro") or "")[:200],
+            "fclm_id": "".join(ch for ch in str(r.get("fclm_id") or "") if ch.isdigit())[:30],
+            "mapeamento": bool(r.get("mapeamento")),
         })
 
     db.session.add(FCLMVerificacaoTurno(
@@ -260,11 +272,17 @@ def receber_verificacao_fclm():
     for velho in antigos:
         db.session.delete(velho)
     db.session.commit()
-    presentes = sum(1 for r in resultados if r["presente"] and not r["erro"])
+    auditados = [r for r in resultados if not r["mapeamento"]]
+    presentes = sum(1 for r in auditados if r["presente"] and not r["erro"])
+    com_id = sum(1 for r in resultados if r["fclm_id"])
     return jsonify({
-        "mensagem": f"Verificação de {turno} recebida: {presentes} de {len(resultados)} login(s) com atividade no FCLM.",
+        "mensagem": (
+            f"Verificação de {turno} recebida: {presentes} de {len(auditados)} login(s) com atividade no FCLM"
+            f" · ID do FCLM casado em {com_id} de {len(resultados)}."
+        ),
         "presentes": presentes,
-        "total": len(resultados),
+        "total": len(auditados),
+        "ids_fclm": com_id,
     }), 201
 
 
@@ -297,9 +315,10 @@ def auditoria_fclm_tree():
         verif_info = {
             "coletado_em": verif.coletado_em.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "idade_min": _idade_min(verif.coletado_em),
-            "total": verif.total,
-            "presentes": sum(1 for r in res if r.get("presente") and not r.get("erro")),
-            "erros": sum(1 for r in res if r.get("erro")),
+            "total": sum(1 for r in res if not r.get("mapeamento")),
+            "presentes": sum(1 for r in res if r.get("presente") and not r.get("erro") and not r.get("mapeamento")),
+            "erros": sum(1 for r in res if r.get("erro") and not r.get("mapeamento")),
+            "ids_fclm": sum(1 for r in res if r.get("fclm_id")),
         }
     return jsonify({
         "disponivel": True,

@@ -165,7 +165,7 @@ function renderizarPainelAuditoria() {
     const v = auditoria.verificacao;
     info.innerHTML = `Retrato do FCLM de <strong>${quando.toLocaleString('pt-BR')}</strong> (há ${auditoria.idade_min} min${velho ? ' · <span style="color:#c40000;">desatualizado</span>' : ''}) · ${escFclm(auditoria.janela)}`
         + (v
-            ? `<br>Verificação por login de ${escFclm(auditoria.turno)}: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.erros ? ` · ${v.erros} consulta(s) com erro (não contam como falta)` : ''}`
+            ? `<br>Verificação por login de ${escFclm(auditoria.turno)}: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.ids_fclm ? ` · ID do FCLM casado em ${v.ids_fclm} login(s)` : ''}${v.erros ? ` · ${v.erros} consulta(s) com erro (não contam como falta)` : ''}`
             : `<br>Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas abaixo vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.`);
     const pessoa = (p) => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login || '')} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}${p.fonte === 'login' ? ' · <em>confirmado pelo login</em>' : ' · <em>só pelo nome</em>'}</li>`;
     painel.innerHTML = `
@@ -209,7 +209,7 @@ let fichaItem = null;
 let scriptFclmVersao = null;
 let fichaPedido = 0;
 window.addEventListener('message', (ev) => {
-    if (ev.source !== window || ev.origin !== location.origin) return;
+    if (ev.origin !== location.origin) return;
     const m = ev.data || {};
     if (m.tipo === 'hc-fclm-pong') scriptFclmVersao = m.versao || '?';
     if (m.tipo === 'hc-fclm-detalhe-res' && m.pedido === fichaPedido) renderFichaVivo(m.res || {});

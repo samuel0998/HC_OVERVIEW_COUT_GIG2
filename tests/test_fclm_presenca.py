@@ -57,6 +57,19 @@ class AuditoriaRegraTest(unittest.TestCase):
         o = auditar_presenca(hc, fclm, "BLUE DAY")["por_id"][1]
         self.assertEqual((o["fclm_id"], o["gestor"], o["horas"], o["nome_fclm"]), ("123", "Maria", 0.5, "SILVA,Joao"))
 
+    def test_nome_diferente_casa_pelo_id_do_fclm_da_verificacao(self):
+        hc = [_hc(1, "Charlene Raposos Coelho", "INBOUND", login="charlrap")]
+        fclm = [{"nome": "COELHO RAPOSOS,CHARLENE MARIA X", "fclm_id": "205483071", "gestor": "Debora",
+                 "setor": "Inbound", "processo": "Each-Receive", "uph": 50.0, "horas": 1.0}]
+        verif = [{"hc_id": 1, "login": "charlrap", "fclm_id": "205483071", "presente": True,
+                  "setor": "Inbound", "processo": "Each-Receive"}]
+        sem = auditar_presenca(hc, [dict(fclm[0], nome="FULANO,OUTRO NOME")], "BLUE DAY")
+        self.assertEqual(len(sem["fclm_sem_hc"]), 1)
+        r = auditar_presenca(hc, [dict(fclm[0], nome="FULANO,OUTRO NOME")], "BLUE DAY", verificacao=verif)
+        self.assertEqual(r["fclm_sem_hc"], [])
+        o = r["por_id"][1]
+        self.assertEqual((o["fonte"], o["gestor"], o["uph"]), ("login", "Debora", 50.0))
+
     def test_ls_registrado_no_destino_nao_e_sinalizado(self):
         # Em LS o HC guarda a área de DESTINO em `area`.
         hc = [_hc(1, "Joao Silva", "OUTBOUND", status="LS")]
