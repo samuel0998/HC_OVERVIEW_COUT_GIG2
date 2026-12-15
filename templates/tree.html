@@ -171,7 +171,7 @@ function renderizarPainelAuditoria() {
     painel.innerHTML = `
         <div class="fclm-kpis">
             <div><span>Presentes no FCLM</span><strong>${auditoria.total_fclm}</strong></div>
-            <div><span>Casados com o HC</span><strong>${auditoria.casados}</strong></div>
+            <div title="${auditoria.casados_por_login || 0} pelo login/ID · ${auditoria.casados_por_nome || 0} pelo nome"><span>Casados com o HC</span><strong>${auditoria.casados}</strong><span>${auditoria.casados_por_login || 0} login · ${auditoria.casados_por_nome || 0} nome</span></div>
             <div><span>Faltas no turno</span><strong class="fclm-falta-num">${auditoria.faltas.length}</strong></div>
             <div><span>LS detectado</span><strong class="fclm-ls-num">${auditoria.ls_detectados.length}</strong></div>
             <div><span>HE (fora do turno)</span><strong class="fclm-ls-num">${(auditoria.he || []).length}</strong></div>
@@ -186,7 +186,7 @@ function renderizarPainelAuditoria() {
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
         ${listaAuditoriaHtml('De outro turno sem horário configurado (ADM ou turno sem shift)', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
-        ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem login no HC (ID do FCLM não casou com nenhum login)' : 'Presentes no FCLM sem cadastro no HC (casado pelo nome: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
+        ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem cadastro no HC (não casou nem pelo login nem pelo nome)' : 'Presentes no FCLM sem cadastro no HC (nome não casou: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
             p => `<li><strong>${escFclm(p.nome)}</strong> · ${escFclm(p.fclm_id)} · ${escFclm(p.setor)} · ${escFclm(p.processo)} · gestor ${escFclm(p.gestor)}</li>`)}`;
 }
 async function carregarAuditoria() {

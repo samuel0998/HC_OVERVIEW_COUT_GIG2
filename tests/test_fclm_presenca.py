@@ -90,12 +90,17 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
         self.assertTrue(r["por_id"][2]["he"])
 
-    def test_com_ids_da_verificacao_nao_casa_mais_pelo_nome(self):
+    def test_login_primeiro_e_nome_so_para_quem_sobrou(self):
         hc = [_hc(1, "Joao Silva", "INBOUND", login="jsilva"), _hc(2, "Maria Souza", "INBOUND", login="msouza")]
         verif = [{"hc_id": 1, "login": "jsilva", "fclm_id": "111", "presente": True, "setor": "Inbound"}]
-        r = auditar_presenca(hc, [{"nome": "SOUZA,Maria", "fclm_id": "999", "setor": "Inbound"}], "BLUE DAY", verificacao=verif)
-        self.assertEqual(r["casamento"], "login")
-        self.assertEqual(len(r["fclm_sem_hc"]), 1)
+        # "SILVA,Joao" com outro ID não pode tomar o Joao, que já casou pelo ID 111.
+        fclm = [{"nome": "SILVA,Joao", "fclm_id": "555", "setor": "Inbound"},
+                {"nome": "Joao Pedro", "fclm_id": "111", "setor": "Inbound"},
+                {"nome": "SOUZA,Maria", "fclm_id": "999", "setor": "Inbound"}]
+        r = auditar_presenca(hc, fclm, "BLUE DAY", verificacao=verif)
+        self.assertEqual((r["casados_por_login"], r["casados_por_nome"]), (1, 1))
+        self.assertEqual([p["fclm_id"] for p in r["fclm_sem_hc"]], ["555"])
+        self.assertEqual(r["por_id"][2]["fonte"], "nome")
 
     def test_ls_registrado_no_destino_nao_e_sinalizado(self):
         # Em LS o HC guarda a área de DESTINO em `area`.

@@ -202,13 +202,15 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             alvo_v = None
         if fid and alvo_v is not None:
             por_fclm_id[fid] = alvo_v
-    # Pedido do usuário: validar por LOGIN. Com a verificação trazendo o ID do
-    # FCLM de cada login, o retrato casa só por login/ID; o nome fica de reserva
-    # apenas enquanto não houver verificação com IDs.
-    usar_nome = not por_fclm_id
+    # Pedido do usuário: validar por LOGIN (login do retrato ou ID do FCLM
+    # anotado pela verificação); quem não casar assim tenta pelo NOME.
 
     casados = {}  # id_hc -> pessoa FCLM
+    casado_por = {}  # id_hc -> "login" | "nome"
     fclm_sem_hc = []
+    # 1ª passada: login/ID. 2ª: nome, só para quem sobrou - assim o nome nunca
+    # toma o lugar de alguém que casaria pelo login.
+    sobra = []
     for p in pessoas_fclm:
         alvo = None
         login = str(p.get("login") or "").strip().lower()
@@ -216,12 +218,19 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             alvo = por_login.get(login)
         if alvo is None:
             alvo = por_fclm_id.get(str(p.get("fclm_id") or "").strip())
-        if alvo is None and usar_nome:
-            alvo = _casar_por_nome(tokens_nome(p.get("nome")), candidatos)
+        if alvo is None or alvo.id in casados:
+            sobra.append(p)
+            continue
+        casados[alvo.id] = p
+        casado_por[alvo.id] = "login"
+    livres = [(toks, c) for toks, c in candidatos if c.id not in casados]
+    for p in sobra:
+        alvo = _casar_por_nome(tokens_nome(p.get("nome")), livres)
         if alvo is None or alvo.id in casados:
             fclm_sem_hc.append(p)
             continue
         casados[alvo.id] = p
+        casado_por[alvo.id] = "nome"
 
     # Verificação por login: só conta quem foi consultado sem erro de rede.
     verificados = {}
@@ -241,8 +250,8 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         turno_hc = (c.turno or "").strip().upper()
         no_turno = turno_hc in (turno, "ADM")
         area_hc = (c.area or "").strip().upper()
-        fonte = "nome"
         p = casados.get(c.id)
+        fonte = casado_por.get(c.id, "nome")
 
         v = verificados.get(c.id)
         if v is not None:
@@ -319,7 +328,9 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         "outro_turno": outro_turno,
         "he": he,
         "turno_anterior": turno_anterior,
-        "casamento": "nome" if usar_nome else "login",
+        "casamento": "login" if por_fclm_id else "nome",
+        "casados_por_login": sum(1 for v in casado_por.values() if v == "login"),
+        "casados_por_nome": sum(1 for v in casado_por.values() if v == "nome"),
         "casados": len(casados),
     }
 
