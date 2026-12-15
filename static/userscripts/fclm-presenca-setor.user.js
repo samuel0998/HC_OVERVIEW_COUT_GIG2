@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.1
+// @version      1.6.2
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -177,14 +177,7 @@
       }, 45000);
       GM_setValue('fclmDet_req', Object.assign({ id, ts: Date.now() }, pedido));
     });
-    window.addEventListener('message', async (ev) => {
-      // No sandbox do Tampermonkey o `window` do script não é o objeto da página:
-      // comparar ev.source descartava todo pedido. Vale a origem + o tipo da mensagem.
-      if (ev.origin !== location.origin) return;
-      const m = ev.data || {};
-      if (m.tipo === 'hc-fclm-ping') { window.postMessage({ tipo: 'hc-fclm-pong', versao: GM_info.script.version }, location.origin); return; }
-      if (m.tipo !== 'hc-fclm-detalhe' || !m.pedido) return;
-      const responder = (res) => window.postMessage({ tipo: 'hc-fclm-detalhe-res', pedido: m.pedido, res }, location.origin);
+    async function atenderFicha(m, responder) {
       const ids = [m.fclm_id, m.login].filter(idSeguro);
       const wh = idSeguro(m.warehouse) ? m.warehouse : '';
       if (!ids.length || !wh) return responder({ ok: false, erro: 'Sem login/ID do FCLM para consultar.' });
@@ -195,8 +188,26 @@
         if (e.message !== 'LOGIN_FCLM' && !/HTTP 40[13]|conexão/i.test(e.message)) return responder({ ok: false, erro: e.message });
       }
       responder(await viaAbaFCLM({ wh, empId: ids[0] }));
+    }
+    const versao = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '1.6.2';
+    // Canal pela própria página (DOM), que funciona igual no Firefox e no Chrome:
+    // marca no <html> que o script está aqui + eventos com JSON em texto (texto
+    // atravessa o isolamento do Tampermonkey sem problema; objetos não).
+    const marcar = () => { try { document.documentElement.setAttribute('data-hc-fclm-script', versao); } catch (e) { /* sem DOM */ } };
+    marcar();
+    document.addEventListener('hc-fclm-req', (ev) => {
+      let m; try { m = JSON.parse(String(ev.detail || '')); } catch (e) { return; }
+      if (!m || m.tipo !== 'hc-fclm-detalhe' || !m.pedido) return;
+      atenderFicha(m, (res) => document.dispatchEvent(new CustomEvent('hc-fclm-res', { detail: JSON.stringify({ pedido: m.pedido, res }) })));
     });
-    window.postMessage({ tipo: 'hc-fclm-pong', versao: GM_info.script.version }, location.origin);
+    // Canal antigo (postMessage), mantido para páginas já abertas.
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== location.origin) return;
+      const m = ev.data || {};
+      if (m.tipo === 'hc-fclm-ping') { marcar(); window.postMessage({ tipo: 'hc-fclm-pong', versao }, location.origin); return; }
+      if (m.tipo !== 'hc-fclm-detalhe' || !m.pedido) return;
+      atenderFicha(m, (res) => window.postMessage({ tipo: 'hc-fclm-detalhe-res', pedido: m.pedido, res }, location.origin));
+    });
     return;
   }
 

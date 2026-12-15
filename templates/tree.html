@@ -214,7 +214,16 @@ window.addEventListener('message', (ev) => {
     if (m.tipo === 'hc-fclm-pong') scriptFclmVersao = m.versao || '?';
     if (m.tipo === 'hc-fclm-detalhe-res' && m.pedido === fichaPedido) renderFichaVivo(m.res || {});
 });
+// Canal principal (1.6.2+): eventos no document com JSON em texto.
+document.addEventListener('hc-fclm-res', (ev) => {
+    let m; try { m = JSON.parse(String(ev.detail || '')); } catch (e) { return; }
+    if (m && m.pedido === fichaPedido) renderFichaVivo(m.res || {});
+});
 window.postMessage({ tipo: 'hc-fclm-ping' }, location.origin);
+function versaoScriptFclm() {
+    return document.documentElement.getAttribute('data-hc-fclm-script') || scriptFclmVersao;
+}
+let fichaTimeout = null;
 
 function versaoMinima(v, min) {
     const a = String(v || '0').split('.').map(Number), b = min.split('.').map(Number);
@@ -283,24 +292,45 @@ function fecharFicha() {
 }
 function fecharFichaEsc(e) { if (e.key === 'Escape') fecharFicha(); }
 
-function carregarFichaVivo() {
+function carregarFichaVivo(tentativa = 0) {
     const box = document.getElementById('fichaVivo');
     if (!fichaItem) return;
     const url = '/static/userscripts/fclm-presenca-setor.user.js';
-    if (!scriptFclmVersao || !versaoMinima(scriptFclmVersao, '1.6.0')) {
-        box.innerHTML = `<p class="ficha-muted">Para ver o detalhe ao vivo (último processo, bipes, rate e foto), este navegador precisa do script do FCLM <strong>1.6.0 ou mais novo</strong>${scriptFclmVersao ? ` (está na ${escFclm(scriptFclmVersao)})` : ''}. <a href="${url}" target="_blank">Instalar / atualizar o script</a> e recarregue esta página.</p>`;
+    const versao = versaoScriptFclm();
+    if (!versao && tentativa < 3) {
+        // O script pode carregar depois da página: pergunta de novo antes de desistir.
+        box.innerHTML = '<p class="ficha-muted">Procurando o script do FCLM neste navegador...</p>';
+        window.postMessage({ tipo: 'hc-fclm-ping' }, location.origin);
+        setTimeout(() => carregarFichaVivo(tentativa + 1), 700);
+        return;
+    }
+    if (!versao || !versaoMinima(versao, '1.6.0')) {
+        box.innerHTML = `<p class="ficha-muted">${versao
+            ? `O script do FCLM deste navegador está na <strong>${escFclm(versao)}</strong>; a ficha ao vivo precisa da <strong>1.6.2</strong>.`
+            : 'Nenhum script do FCLM respondeu nesta aba.'} No Tampermonkey: confira se "FCLM Presença ao vivo por setor" está <strong>ativado</strong> e atualize (<a href="${url}" target="_blank">abrir o script</a> e clicar em Atualizar/Reinstalar). Depois recarregue esta página (F5).</p>`;
         return;
     }
     const a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(fichaItem.id)] || {}) : {};
     fichaPedido++;
-    box.innerHTML = '<p class="ficha-muted">Buscando no FCLM (Time Details e Activity Details)...</p>';
-    window.postMessage({
+    const pedido = {
         tipo: 'hc-fclm-detalhe', pedido: fichaPedido,
         login: fichaItem.login || '', fclm_id: a.fclm_id || '',
         warehouse: (auditoria && auditoria.warehouse) || {{ (session.get('fc') or config.get('DEFAULT_FC') or 'GIG2') | tojson }},
-    }, location.origin);
+    };
+    box.innerHTML = '<p class="ficha-muted">Buscando no FCLM (Time Details e Activity Details)...</p>';
+    clearTimeout(fichaTimeout);
+    const meu = fichaPedido;
+    fichaTimeout = setTimeout(() => {
+        if (meu === fichaPedido && fichaItem) renderFichaVivo({ ok: false, erro: 'O FCLM não respondeu em 60 s. Confira se há uma aba do FCLM aberta e logada e clique em "atualizar".' });
+    }, 60000);
+    if (versaoMinima(versao, '1.6.2')) {
+        document.dispatchEvent(new CustomEvent('hc-fclm-req', { detail: JSON.stringify(pedido) }));
+    } else {
+        window.postMessage(pedido, location.origin);
+    }
 }
 function renderFichaVivo(res) {
+    clearTimeout(fichaTimeout);
     const box = document.getElementById('fichaVivo');
     if (!res.ok) { box.innerHTML = `<p class="ficha-bad">${escFclm(res.erro || 'Não deu para buscar no FCLM.')}</p>`; return; }
     const d = res.dados || {};
