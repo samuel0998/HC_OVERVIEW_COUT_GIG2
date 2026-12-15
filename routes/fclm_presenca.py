@@ -7,6 +7,7 @@ Só auditoria: nenhuma rota daqui altera status, presença ou setor do HC.
 """
 import json
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
@@ -22,6 +23,7 @@ from models.fclm_presenca import (
     turno_mais_presente,
 )
 from models.hc_gig2 import HCGig2
+from models.turno_config import HCTurnoConfig
 
 TURNOS_OPERACIONAIS = ["BLUE DAY", "BLUE NIGHT", "RED DAY", "RED NIGHT"]
 VERIFICACAO_VALIDA_HORAS = 14
@@ -195,14 +197,15 @@ def turno_atual_para_fclm():
     ]
     com_login = [c for c in lista if c["login"]]
     sem_login = [c["nome"] for c in lista if not c["login"]]
-    # Demais OPERACIONAIS do turno com login (PA, Lead...): o script consulta só
-    # para anotar o ID do FCLM e casar o retrato pelo login; não contam falta.
+    # Todos os demais logins do HC (outros cargos e OUTROS TURNOS): o script
+    # consulta para validar por login - anota o ID do FCLM (casa o retrato) e
+    # mostra quem de outro turno ainda está no FC (fim de turno x HE).
+    # Não contam falta.
     ids_lista = {c["hc_id"] for c in lista}
     mapear = [
         {"hc_id": c.id, "login": c.login.strip()}
         for c in colaboradores
-        if c.id not in ids_lista and (c.login or "").strip() and c.status in ("OPERACIONAL", "Treinamento", "LS")
-        and (c.turno or "").strip().upper() in (turno, "ADM")
+        if c.id not in ids_lista and (c.login or "").strip()
     ]
     if modo == "anonimo":
         # Chamada sem sessão: só o mínimo para o script consultar o FCLM.
@@ -286,6 +289,27 @@ def receber_verificacao_fclm():
     }), 201
 
 
+def _utc_para_sp(dt):
+    return dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("America/Sao_Paulo")).replace(tzinfo=None)
+
+
+def _horarios_turnos():
+    """{turno: (h, m)} da Configuração de Shifts (Usuários) do FC atual."""
+    horarios = {}
+    try:
+        configs = HCTurnoConfig.query.all()
+    except Exception:  # FC sem a tabela ainda: sem horário, não classifica HE
+        db.session.rollback()
+        return horarios
+    for cfg in configs:
+        try:
+            h, m = [int(x) for x in (cfg.hora_reset or "").split(":", 1)]
+        except ValueError:
+            continue
+        horarios[(cfg.turno or "").strip().upper()] = (h, m)
+    return horarios
+
+
 @fclm_bp.route("/api/hc/tree/auditoria-fclm", methods=["GET"])
 @login_required
 def auditoria_fclm_tree():
@@ -307,6 +331,9 @@ def auditoria_fclm_tree():
     resultado = auditar_presenca(
         colaboradores, snap.pessoas() if snap else [], turno,
         verificacao=verif.resultados() if verif else None,
+        horarios=_horarios_turnos(),
+        momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
+        momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
     )
     referencia = snap.coletado_em if snap else verif.coletado_em
     verif_info = None
@@ -336,4 +363,7 @@ def auditoria_fclm_tree():
         "ls_detectados": resultado["ls_detectados"],
         "fclm_sem_hc": resultado["fclm_sem_hc"],
         "outro_turno": resultado["outro_turno"],
+        "he": resultado["he"],
+        "turno_anterior": resultado["turno_anterior"],
+        "casamento": resultado["casamento"],
     })

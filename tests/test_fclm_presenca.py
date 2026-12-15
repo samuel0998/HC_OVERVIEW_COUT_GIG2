@@ -11,7 +11,8 @@ from flask import Flask
 
 from models import db
 from models.central_auth import Aplicacao, ChaveAplicacao, calcular_hash_segredo
-from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, auditar_presenca, tokens_nome
+from datetime import datetime
+from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, auditar_presenca, classificar_fora_do_turno, tokens_nome
 from models.hc_gig2 import HCGig2
 from routes.fclm_presenca import fclm_bp
 
@@ -69,6 +70,32 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual(r["fclm_sem_hc"], [])
         o = r["por_id"][1]
         self.assertEqual((o["fonte"], o["gestor"], o["uph"]), ("login", "Debora", 50.0))
+
+    def test_fim_do_turno_anterior_x_he(self):
+        h = {"RED NIGHT": (19, 0)}  # cadastrado como início
+        self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 6, 50), h), ("turno_anterior", "07:00"))
+        self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 7, 25), h)[0], "turno_anterior")
+        self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 10, 53), h)[0], "he")
+        # padrão do sistema guarda o FIM (NIGHT 08:00 -> início 20:00)
+        self.assertEqual(classificar_fora_do_turno("BLUE NIGHT", datetime(2026, 12, 15, 7, 50), {"BLUE NIGHT": (8, 0)}), ("turno_anterior", "08:00"))
+
+    def test_outro_turno_separa_he_e_turno_anterior_pela_verificacao(self):
+        hc = [_hc(1, "Ana Noite", "OUTBOUND", turno="RED NIGHT", login="anoite"),
+              _hc(2, "Bia Noite", "OUTBOUND", turno="RED NIGHT", login="bnoite")]
+        verif = [{"hc_id": 1, "login": "anoite", "presente": True, "setor": "Outbound", "ultimo_fim": "12/15-06:58:00", "mapeamento": True},
+                 {"hc_id": 2, "login": "bnoite", "presente": True, "setor": "Outbound", "ultimo_fim": "", "mapeamento": True}]
+        r = auditar_presenca(hc, [], "BLUE DAY", verificacao=verif, horarios={"RED NIGHT": (19, 0)},
+                             momento_verificacao=datetime(2026, 12, 15, 11, 28))
+        self.assertEqual([x["login"] for x in r["turno_anterior"]], ["anoite"])
+        self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
+        self.assertTrue(r["por_id"][2]["he"])
+
+    def test_com_ids_da_verificacao_nao_casa_mais_pelo_nome(self):
+        hc = [_hc(1, "Joao Silva", "INBOUND", login="jsilva"), _hc(2, "Maria Souza", "INBOUND", login="msouza")]
+        verif = [{"hc_id": 1, "login": "jsilva", "fclm_id": "111", "presente": True, "setor": "Inbound"}]
+        r = auditar_presenca(hc, [{"nome": "SOUZA,Maria", "fclm_id": "999", "setor": "Inbound"}], "BLUE DAY", verificacao=verif)
+        self.assertEqual(r["casamento"], "login")
+        self.assertEqual(len(r["fclm_sem_hc"]), 1)
 
     def test_ls_registrado_no_destino_nao_e_sinalizado(self):
         # Em LS o HC guarda a área de DESTINO em `area`.

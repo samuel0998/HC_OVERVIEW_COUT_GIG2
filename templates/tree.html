@@ -174,14 +174,19 @@ function renderizarPainelAuditoria() {
             <div><span>Casados com o HC</span><strong>${auditoria.casados}</strong></div>
             <div><span>Faltas no turno</span><strong class="fclm-falta-num">${auditoria.faltas.length}</strong></div>
             <div><span>LS detectado</span><strong class="fclm-ls-num">${auditoria.ls_detectados.length}</strong></div>
+            <div><span>HE (fora do turno)</span><strong class="fclm-ls-num">${(auditoria.he || []).length}</strong></div>
             <div><span>No FCLM sem HC</span><strong>${auditoria.fclm_sem_hc.length}</strong></div>
         </div>
         ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno) + ' (só AA e PIT operacionais)', auditoria.faltas, pessoa)}
         ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}</li>`)}
-        ${listaAuditoriaHtml('Presentes no FCLM de outro turno no HC', auditoria.outro_turno,
+        ${listaAuditoriaHtml('HE: de outro turno e ainda no FC depois do fim do próprio turno', auditoria.he || [],
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
+        ${listaAuditoriaHtml('Fim do turno anterior (atividade dentro do horário do próprio turno)', auditoria.turno_anterior || [],
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
+        ${listaAuditoriaHtml('De outro turno sem horário configurado (ADM ou turno sem shift)', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
-        ${listaAuditoriaHtml('Presentes no FCLM sem cadastro no HC (nome não casou)', auditoria.fclm_sem_hc,
+        ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem login no HC (ID do FCLM não casou com nenhum login)' : 'Presentes no FCLM sem cadastro no HC (casado pelo nome: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
             p => `<li><strong>${escFclm(p.nome)}</strong> · ${escFclm(p.fclm_id)} · ${escFclm(p.setor)} · ${escFclm(p.processo)} · gestor ${escFclm(p.gestor)}</li>`)}`;
 }
 async function carregarAuditoria() {
@@ -278,6 +283,8 @@ function abrirFicha(e, id) {
             ['Gestor (FCLM)', escFclm(a.gestor)],
             ['ID FCLM', escFclm(a.fclm_id)],
             ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
+            ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: turno acabou às ${escFclm(a.fim_turno)}, última atividade ${escFclm(a.hora_atividade)}</span>`
+                : a.situacao_turno === 'turno_anterior' ? `fim do turno anterior (até ${escFclm(a.fim_turno)})` : ''],
         ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`;
     }
     document.getElementById('fichaModal').classList.remove('hidden');
@@ -379,6 +386,7 @@ function cardHtml(item, area) {
     const auditoriaItem = auditoriaDe(item);
     if (auditoriaItem && !auditoriaItem.presente) extras.push('<span class="tree-card-tag fclm-tag-falta">Falta FCLM</span>');
     if (auditoriaItem && auditoriaItem.ls_detectado) extras.push('<span class="tree-card-tag fclm-tag-ls">LS FCLM</span>');
+    if (auditoriaItem && auditoriaItem.he) extras.push(`<span class="tree-card-tag fclm-tag-ls" title="Fim do turno ${escFclm(auditoriaItem.fim_turno)}">HE FCLM</span>`);
     const retornarBtn = (item.status === 'LS' && podeMover)
         ? `<button type="button" class="link-btn" onclick="treeRetornarLS(event, ${item.id})">Retornar agora</button>`
         : '';

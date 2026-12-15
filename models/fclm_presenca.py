@@ -7,7 +7,7 @@ aqui altera status, presença ou setor do HC.
 import json
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from models import db
 
@@ -35,6 +35,56 @@ def elegivel_auditoria(colaborador, turno):
         and (colaborador.cargo or "").strip().upper() in CARGOS_AUDITADOS
     )
 PALAVRAS_IGNORADAS = {"DE", "DA", "DO", "DAS", "DOS", "E"}
+DURACAO_TURNO_H = 12
+TOLERANCIA_FIM_TURNO_MIN = 30
+
+
+def inicio_turno(turno, hora_config):
+    """(h, m) de INÍCIO do turno a partir da Configuração de Shifts.
+
+    O campo guarda ora o início (07:00 / 19:00, como o usuário cadastrou), ora
+    o fim (padrão do sistema: DAY 20:00, NIGHT 08:00). Turno DAY começa de
+    manhã e NIGHT à noite: se o horário não cai nessa faixa, é o fim -> -12 h."""
+    if not hora_config:
+        return None
+    h, m = hora_config
+    t = (turno or "").upper()
+    if t.endswith("DAY"):
+        return (h, m) if 3 <= h <= 11 else ((h - DURACAO_TURNO_H) % 24, m)
+    if t.endswith("NIGHT"):
+        return (h, m) if 15 <= h <= 23 else ((h - DURACAO_TURNO_H) % 24, m)
+    return None
+
+
+def classificar_fora_do_turno(turno_hc, momento, horarios):
+    """Quem é de outro turno e apareceu no FCLM: ainda no próprio turno (fim do
+    turno anterior, ex.: RED NIGHT até 07:00) ou depois do fim dele (HE).
+    momento: hora local (SP) da última atividade. Devolve (situacao, fim 'HH:MM')."""
+    ini = inicio_turno(turno_hc, (horarios or {}).get((turno_hc or "").upper()))
+    if ini is None or momento is None:
+        return None, ""
+    inicio = momento.replace(hour=ini[0], minute=ini[1], second=0, microsecond=0)
+    if inicio > momento:
+        inicio -= timedelta(days=1)
+    fim = inicio + timedelta(hours=DURACAO_TURNO_H)
+    situacao = "turno_anterior" if momento <= fim + timedelta(minutes=TOLERANCIA_FIM_TURNO_MIN) else "he"
+    return situacao, fim.strftime("%H:%M")
+
+
+def _momento_atividade(ultimo_fim, referencia):
+    """'12/15-10:53:12' (Time Details) -> datetime; vazio = segmento em aberto,
+    vale a hora da coleta (referencia)."""
+    m = re.match(r"\s*(\d{1,2})/(\d{1,2})-(\d{1,2}):(\d{2})(?::(\d{2}))?", str(ultimo_fim or ""))
+    if not m or referencia is None:
+        return referencia
+    mes, dia, h, mi, s = (int(x) if x else 0 for x in m.groups())
+    try:
+        dt = referencia.replace(month=mes, day=dia, hour=h, minute=mi, second=s, microsecond=0)
+    except ValueError:
+        return referencia
+    if dt > referencia + timedelta(days=1):  # virada de ano
+        dt = dt.replace(year=dt.year - 1)
+    return dt
 
 
 class FCLMPresencaSnapshot(db.Model):
@@ -118,7 +168,8 @@ def _casar_por_nome(tokens_fclm, candidatos):
     return achados[0] if len(achados) == 1 else None
 
 
-def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
+def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
+                     horarios=None, momento_retrato=None, momento_verificacao=None):
     """Compara o HC (todos os colaboradores ativos do FC) com o retrato do FCLM.
 
     verificacao: resultados da consulta login a login do turno (ver
@@ -151,6 +202,10 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
             alvo_v = None
         if fid and alvo_v is not None:
             por_fclm_id[fid] = alvo_v
+    # Pedido do usuário: validar por LOGIN. Com a verificação trazendo o ID do
+    # FCLM de cada login, o retrato casa só por login/ID; o nome fica de reserva
+    # apenas enquanto não houver verificação com IDs.
+    usar_nome = not por_fclm_id
 
     casados = {}  # id_hc -> pessoa FCLM
     fclm_sem_hc = []
@@ -161,7 +216,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
             alvo = por_login.get(login)
         if alvo is None:
             alvo = por_fclm_id.get(str(p.get("fclm_id") or "").strip())
-        if alvo is None:
+        if alvo is None and usar_nome:
             alvo = _casar_por_nome(tokens_nome(p.get("nome")), candidatos)
         if alvo is None or alvo.id in casados:
             fclm_sem_hc.append(p)
@@ -181,6 +236,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
 
     turno = (turno or "").strip().upper()
     por_id, faltas, ls_detectados, outro_turno = {}, [], [], []
+    he, turno_anterior = [], []
     for c in colaboradores:
         turno_hc = (c.turno or "").strip().upper()
         no_turno = turno_hc in (turno, "ADM")
@@ -241,7 +297,19 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
             ls_detectados.append({**_resumo_hc(c), **overlay})
         por_id[c.id] = overlay
         if not no_turno:
-            outro_turno.append({**_resumo_hc(c), **overlay})
+            # Última atividade: fim do último segmento (verificação) ou a coleta.
+            momento = _momento_atividade(p.get("ultimo_fim"), momento_verificacao if fonte == "login" else momento_retrato)
+            situacao, fim = classificar_fora_do_turno(turno_hc, momento, horarios)
+            overlay["situacao_turno"] = situacao or ""
+            overlay["fim_turno"] = fim
+            overlay["hora_atividade"] = momento.strftime("%d/%m %H:%M") if momento else ""
+            overlay["he"] = situacao == "he"
+            item = {**_resumo_hc(c), **overlay}
+            outro_turno.append(item)
+            if situacao == "he":
+                he.append(item)
+            elif situacao == "turno_anterior":
+                turno_anterior.append(item)
 
     return {
         "por_id": por_id,
@@ -249,6 +317,9 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
         "ls_detectados": ls_detectados,
         "fclm_sem_hc": fclm_sem_hc,
         "outro_turno": outro_turno,
+        "he": he,
+        "turno_anterior": turno_anterior,
+        "casamento": "nome" if usar_nome else "login",
         "casados": len(casados),
     }
 
