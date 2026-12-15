@@ -71,13 +71,25 @@ class AuditoriaRegraTest(unittest.TestCase):
         o = r["por_id"][1]
         self.assertEqual((o["fonte"], o["gestor"], o["uph"]), ("login", "Debora", 50.0))
 
+    def test_escala_dezembro_2026(self):
+        from models.fclm_presenca import escala_do_dia
+        from datetime import date
+        esperado = "BBRRBBRRRBBBRRBBRRRBBBRRBBRRRBB"  # 01..31/12/2026 (print do RH)
+        self.assertEqual("".join(escala_do_dia(date(2026, 12, d))[0] for d in range(1, 32)), esperado)
+
     def test_fim_do_turno_anterior_x_he(self):
-        h = {"RED NIGHT": (19, 0)}  # cadastrado como início
-        self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 6, 50), h), ("turno_anterior", "07:00"))
+        h = {"RED NIGHT": (19, 0), "RED DAY": (7, 0), "BLUE NIGHT": (19, 0)}  # cadastrado como início
+        # 15/12 é BLUE; a noite de 14 (RED) vai até 07:00 de 15.
+        self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 6, 50), h)[:2], ("turno_anterior", "07:00"))
         self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 7, 25), h)[0], "turno_anterior")
         self.assertEqual(classificar_fora_do_turno("RED NIGHT", datetime(2026, 12, 15, 10, 53), h)[0], "he")
-        # padrão do sistema guarda o FIM (NIGHT 08:00 -> início 20:00)
-        self.assertEqual(classificar_fora_do_turno("BLUE NIGHT", datetime(2026, 12, 15, 7, 50), {"BLUE NIGHT": (8, 0)}), ("turno_anterior", "08:00"))
+        # RED DAY trabalhando num dia BLUE = folga = HE, mesmo dentro do horário.
+        s, _, motivo = classificar_fora_do_turno("RED DAY", datetime(2026, 12, 15, 11, 0), h)
+        self.assertEqual(s, "he"); self.assertIn("folga", motivo)
+        # BLUE NIGHT chegando 18:45 de 15 (BLUE) = começando o próprio turno.
+        self.assertEqual(classificar_fora_do_turno("BLUE NIGHT", datetime(2026, 12, 15, 18, 45), h)[0], "turno_anterior")
+        # padrão do sistema guarda o FIM (NIGHT 08:00 -> início 20:00); 15/12 é BLUE.
+        self.assertEqual(classificar_fora_do_turno("BLUE NIGHT", datetime(2026, 12, 16, 7, 50), {"BLUE NIGHT": (8, 0)})[:2], ("turno_anterior", "08:00"))
 
     def test_outro_turno_separa_he_e_turno_anterior_pela_verificacao(self):
         hc = [_hc(1, "Ana Noite", "OUTBOUND", turno="RED NIGHT", login="anoite"),

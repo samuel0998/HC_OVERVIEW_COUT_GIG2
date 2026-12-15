@@ -7,7 +7,7 @@ aqui altera status, presença ou setor do HC.
 import json
 import re
 import unicodedata
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from models import db
 
@@ -56,19 +56,48 @@ def inicio_turno(turno, hora_config):
     return None
 
 
+# Escala BLUE/RED (calendário do RH, conferido em dez/2026): ciclo de 10 dias
+# RED RED · BLUE BLUE · RED RED RED · BLUE BLUE BLUE, começando em 03/12/2026.
+# A cor do dia vale para o DAY daquele dia e para o NIGHT que começa nele.
+ESCALA_REFERENCIA = date(2026, 12, 3)
+ESCALA_CICLO = "RRBBRRRBBB"
+
+
+def escala_do_dia(dia):
+    """'BLUE' ou 'RED' trabalha nesse dia, pela escala do RH."""
+    if isinstance(dia, datetime):
+        dia = dia.date()
+    return "BLUE" if ESCALA_CICLO[(dia - ESCALA_REFERENCIA).days % len(ESCALA_CICLO)] == "B" else "RED"
+
+
 def classificar_fora_do_turno(turno_hc, momento, horarios):
-    """Quem é de outro turno e apareceu no FCLM: ainda no próprio turno (fim do
-    turno anterior, ex.: RED NIGHT até 07:00) ou depois do fim dele (HE).
-    momento: hora local (SP) da última atividade. Devolve (situacao, fim 'HH:MM')."""
-    ini = inicio_turno(turno_hc, (horarios or {}).get((turno_hc or "").upper()))
+    """Quem é de outro turno e apareceu no FCLM.
+
+    Cruza o HORÁRIO do turno (Configuração de Shifts, 12 h) com a ESCALA do
+    dia (BLUE/RED): só é "turno_anterior" quem está dentro de um turno que é
+    seu de verdade (ex.: RED NIGHT que começou num dia RED, até 07:00 + 30 min;
+    ou chegando até 30 min antes do próprio turno). O resto é HE - inclusive
+    trabalhar no dia de folga da escala (RED DAY num dia BLUE).
+    momento: hora local (SP) da última atividade.
+    Devolve (situacao, fim 'HH:MM', motivo)."""
+    turno = (turno_hc or "").upper()
+    ini = inicio_turno(turno, (horarios or {}).get(turno))
     if ini is None or momento is None:
-        return None, ""
+        return None, "", ""
+    cor = turno.split()[0] if turno.split() else ""
+    tol = timedelta(minutes=TOLERANCIA_FIM_TURNO_MIN)
     inicio = momento.replace(hour=ini[0], minute=ini[1], second=0, microsecond=0)
     if inicio > momento:
         inicio -= timedelta(days=1)
     fim = inicio + timedelta(hours=DURACAO_TURNO_H)
-    situacao = "turno_anterior" if momento <= fim + timedelta(minutes=TOLERANCIA_FIM_TURNO_MIN) else "he"
-    return situacao, fim.strftime("%H:%M")
+    proximo = inicio + timedelta(days=1)
+    if momento <= fim + tol and escala_do_dia(inicio) == cor:
+        return "turno_anterior", fim.strftime("%H:%M"), "dentro do próprio turno"
+    if momento >= proximo - tol and escala_do_dia(proximo) == cor:
+        return "turno_anterior", (proximo + timedelta(hours=DURACAO_TURNO_H)).strftime("%H:%M"), "chegando para o próprio turno"
+    if momento <= fim + tol:
+        return "he", fim.strftime("%H:%M"), f"folga na escala ({inicio:%d/%m} é dia {escala_do_dia(inicio)})"
+    return "he", fim.strftime("%H:%M"), f"depois do fim do turno ({fim:%H:%M})"
 
 
 def _momento_atividade(ultimo_fim, referencia):
@@ -308,9 +337,10 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         if not no_turno:
             # Última atividade: fim do último segmento (verificação) ou a coleta.
             momento = _momento_atividade(p.get("ultimo_fim"), momento_verificacao if fonte == "login" else momento_retrato)
-            situacao, fim = classificar_fora_do_turno(turno_hc, momento, horarios)
+            situacao, fim, motivo = classificar_fora_do_turno(turno_hc, momento, horarios)
             overlay["situacao_turno"] = situacao or ""
             overlay["fim_turno"] = fim
+            overlay["motivo_turno"] = motivo
             overlay["hora_atividade"] = momento.strftime("%d/%m %H:%M") if momento else ""
             overlay["he"] = situacao == "he"
             item = {**_resumo_hc(c), **overlay}

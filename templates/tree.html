@@ -180,10 +180,10 @@ function renderizarPainelAuditoria() {
         ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno) + ' (só AA e PIT operacionais)', auditoria.faltas, pessoa)}
         ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}</li>`)}
-        ${listaAuditoriaHtml('HE: de outro turno e ainda no FC depois do fim do próprio turno', auditoria.he || [],
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
-        ${listaAuditoriaHtml('Fim do turno anterior (atividade dentro do horário do próprio turno)', auditoria.turno_anterior || [],
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
+        ${listaAuditoriaHtml('HE: de outro turno trabalhando fora da própria escala/horário', auditoria.he || [],
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} · <em>${escFclm(p.motivo_turno)}</em> · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
+        ${listaAuditoriaHtml('No próprio turno pela escala (terminando o turno anterior ou chegando)', auditoria.turno_anterior || [],
+            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} · ${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
         ${listaAuditoriaHtml('De outro turno sem horário configurado (ADM ou turno sem shift)', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
             p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
         ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem cadastro no HC (não casou nem pelo login nem pelo nome)' : 'Presentes no FCLM sem cadastro no HC (nome não casou: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
@@ -283,8 +283,8 @@ function abrirFicha(e, id) {
             ['Gestor (FCLM)', escFclm(a.gestor)],
             ['ID FCLM', escFclm(a.fclm_id)],
             ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
-            ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: turno acabou às ${escFclm(a.fim_turno)}, última atividade ${escFclm(a.hora_atividade)}</span>`
-                : a.situacao_turno === 'turno_anterior' ? `fim do turno anterior (até ${escFclm(a.fim_turno)})` : ''],
+            ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: ${escFclm(a.motivo_turno)} · última atividade ${escFclm(a.hora_atividade)}</span>`
+                : a.situacao_turno === 'turno_anterior' ? `${escFclm(a.motivo_turno)} (fim ${escFclm(a.fim_turno)})` : ''],
         ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`;
     }
     document.getElementById('fichaModal').classList.remove('hidden');
