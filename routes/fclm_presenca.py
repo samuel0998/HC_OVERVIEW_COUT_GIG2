@@ -308,6 +308,7 @@ def auditoria_fclm_tree():
         "coletado_em": referencia.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "idade_min": _idade_min(referencia),
         "janela": (snap.janela if snap else "") or "",
+        "warehouse": ((snap.warehouse if snap else "") or fc),
         "total_fclm": snap.total if snap else 0,
         "verificacao": verif_info,
         "casados": resultado["casados"],

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.5.0
+// @version      1.6.0
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -11,6 +11,8 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @connect      hcoverviewcout.online
+// @connect      fclm-portal.amazon.com
+// @connect      amazon.com
 // @updateURL    https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
 // @downloadURL  https://software.hcoverviewcout.online/static/userscripts/fclm-presenca-setor.user.js
 // @run-at       document-idle
@@ -18,6 +20,94 @@
 
 (function () {
   'use strict';
+
+  // ===========================================================================
+  // COMUM (aba do FCLM e aba do HC): leitura de Time Details / Activity Details
+  // ===========================================================================
+  const BASE = 'https://fclm-portal.amazon.com';
+  const TZ_OFFSET = '-0300'; // horario do site (America/Sao_Paulo)
+  const pad = (n) => String(n).padStart(2, '0');
+  const num = (s) => { const v = parseFloat(String(s == null ? '' : s).replace(/[,\s%]/g, '')); return isFinite(v) ? v : 0; };
+  const pareceLoginFCLM = (t) => /<html/i.test(t.slice(0, 400)) && /midway|sign[ -]?in/i.test(t.slice(0, 4000)) && /<form/i.test(t);
+  function parseCSV(text) {
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+      else f += c;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    const R = rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+    if (!R.length) return [];
+    const H = R[0].map((h) => h.trim());
+    return R.slice(1).map((r) => { const o = {}; H.forEach((h, i) => { o[h] = (r[i] == null ? '' : String(r[i]).trim()); }); return o; });
+  }
+  function dayRange() {
+    const d = new Date(); const s = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const n = new Date(d.getTime() + 86400000); const e = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
+    return { start: `${s}T00:00:00${TZ_OFFSET}`, end: `${e}T00:00:00${TZ_OFFSET}` };
+  }
+  // Ultimas N horas (cobre turno da noite que passa da meia-noite).
+  const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${TZ_OFFSET}`;
+  function lastHoursRange(h) { const now = new Date(); return { start: isoLocal(new Date(now.getTime() - h * 3600000)), end: isoLocal(new Date(now.getTime() + 3600000)) }; }
+  const evTime = (s) => { const m = String(s).match(/(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d)/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null; };
+  const tdUrl = (wh, id, r) => `${BASE}/employee/timeDetails?employeeId=${encodeURIComponent(id)}&warehouseId=${encodeURIComponent(wh)}&startTime=${encodeURIComponent(r.start)}&endTime=${encodeURIComponent(r.end)}`;
+  const adUrl = (wh, id, r, fmt) => `${BASE}/employee/activityDetails?employeeId=${encodeURIComponent(id)}&warehouseId=${encodeURIComponent(wh)}&startTime=${encodeURIComponent(r.start)}&endTime=${encodeURIComponent(r.end)}&reportFormat=${fmt}`;
+  function parseTimeDetails(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const segs = [];
+    doc.querySelectorAll('table.ganttChart tr').forEach((tr) => {
+      const cls = tr.className || '';
+      if (!/function-seg|clock-seg/.test(cls)) return;
+      const tds = Array.from(tr.querySelectorAll('td'));
+      if (tds.length < 4) return;
+      const title = tds[0].textContent.replace(/\s+/g, ' ').trim();
+      const [proc, fn] = title.split('♦').map((x) => (x || '').trim());
+      segs.push({ type: /clock-seg/.test(cls) ? 'clock' : 'function', cls, proc, fn: fn || '', start: tds[1].textContent.trim(), end: tds[2].textContent.trim(), dur: tds[3].textContent.trim(), direct: /\bdirect\b/.test(cls) });
+    });
+    const tot = (doc.querySelector('.totSummary th:last-child') || {}).textContent || '';
+    // Foto: o FCLM não tem endereço fixo documentado; usa a 1ª imagem da página que pareça foto/crachá.
+    const img = Array.from(doc.querySelectorAll('img')).map((i) => i.getAttribute('src') || '').find((src) => /badge|photo|picture|avatar|employee/i.test(src));
+    let foto = '';
+    if (img) { try { foto = new URL(img, BASE).href; } catch (e) { foto = ''; } }
+    return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto };
+  }
+  // Ficha do Tree: tudo o que o script sabe de UMA pessoa, já resumido.
+  // fetchText(url) -> texto; fetchFoto(url) -> dataURL ('' se não der).
+  async function montarDetalhe(fetchText, fetchFoto, wh, id, rateMin) {
+    const r = dayRange();
+    const [html, csv] = await Promise.all([fetchText(tdUrl(wh, id, lastHoursRange(14))), fetchText(adUrl(wh, id, r, 'CSV'))]);
+    const td = parseTimeDetails(html);
+    const fsegs = td.segs.filter((s) => s.type === 'function');
+    const clock = td.segs.filter((s) => s.type === 'clock');
+    const lastClock = clock[clock.length - 1];
+    const now = new Date(); const lim = new Date(now.getTime() - rateMin * 60000);
+    const evs = parseCSV(csv).filter((e) => e['Event Date/Time'])
+      .map((e) => Object.assign(e, { _t: evTime(e['Event Date/Time']) })).filter((e) => e._t).sort((a, b) => a._t - b._t);
+    const last = evs[evs.length - 1];
+    const recent = evs.filter((e) => e._t >= lim && /^each$/i.test(e['Unit Type'] || ''));
+    const byJA = {}; recent.forEach((e) => { byJA[e['Job Action']] = (byJA[e['Job Action']] || 0) + num(e['Qty']); });
+    const mainJA = Object.entries(byJA).sort((a, b) => b[1] - a[1])[0];
+    const spanH = recent.length ? Math.max((now - recent[0]._t) / 3600000, 1 / 60) : 0;
+    const ev = (e) => ({ hora: e['Event Date/Time'] || '', acao: e['Job Action'] || '', unidade: `${e['Unit Type'] || ''} ${e['Size'] || ''}`.trim(), qtd: e['Qty'] || '', item: e['FCSKU/ASIN'] || '', ferramenta: e['Client ID'] || e['Tool'] || '', classe: e['Unit Class'] || '' });
+    let foto = '';
+    if (td.foto && fetchFoto) { try { foto = await fetchFoto(td.foto); } catch (e) { foto = ''; } }
+    return {
+      no_relogio: !!(lastClock && /on-clock/.test(lastClock.cls)),
+      ultimo_processo: fsegs.length ? fsegs[fsegs.length - 1] : null,
+      funcoes: fsegs.slice(-10).reverse().map((s) => ({ processo: s.proc, funcao: s.fn, inicio: s.start, fim: s.end, duracao: s.dur, direto: s.direct })),
+      time_on_task: td.tot,
+      ultimo_bipe: last ? Object.assign(ev(last), { min_atras: Math.round((now - last._t) / 60000) }) : null,
+      bipes: evs.slice(-10).reverse().map(ev),
+      rate: mainJA ? { por_hora: Math.round((mainJA[1] / spanH) * 10) / 10, acao: mainJA[0], unidades: mainJA[1], minutos: rateMin } : null,
+      foto,
+      links: { time_details: tdUrl(wh, id, r), activity_details: adUrl(wh, id, r, 'HTML') },
+    };
+  }
+  const idSeguro = (s) => /^[A-Za-z0-9_.-]{1,40}$/.test(String(s || ''));
 
   // ===========================================================================
   // PONTE NA ABA DO HC: o navegador (ex.: Firefox) pode não mandar o cookie do
@@ -46,14 +136,69 @@
       } catch (e) { res = { id: req.id, status: 0, data: { erro: e.message } }; }
       GM_setValue('fclmPonte_res', res);
     });
+
+    // FICHA DO TREE: a página do HC pede o detalhe ao vivo de uma pessoa.
+    // 1º tenta direto no FCLM (cookie da Amazon neste navegador); se o FCLM
+    // pedir login, pede para uma aba do FCLM aberta (ponte inversa).
+    const gmGet = (url, tipo) => new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET', url, responseType: tipo || 'text', timeout: 30000, anonymous: false,
+        onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r) : reject(new Error('FCLM HTTP ' + r.status))),
+        onerror: () => reject(new Error('Sem conexão com o FCLM.')),
+        ontimeout: () => reject(new Error('FCLM não respondeu em 30 s.')),
+      });
+    });
+    const textoDireto = async (url) => {
+      const r = await gmGet(url);
+      const t = r.responseText || '';
+      if (pareceLoginFCLM(t)) throw new Error('LOGIN_FCLM');
+      return t;
+    };
+    const fotoDireta = async (url) => {
+      const r = await gmGet(url, 'blob');
+      if (!r.response || !/^image\//.test(r.response.type || '')) return '';
+      return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ok(''); fr.readAsDataURL(r.response); });
+    };
+    const viaAbaFCLM = (pedido) => new Promise((resolve) => {
+      const id = Date.now() + '-' + Math.random().toString(36).slice(2);
+      let fim = false;
+      const ouvinte = GM_addValueChangeListener('fclmDet_res', (_k, _o, res) => {
+        if (fim || !res || res.id !== id) return;
+        fim = true; clearTimeout(t);
+        if (typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(ouvinte);
+        resolve(res);
+      });
+      const t = setTimeout(() => {
+        if (fim) return; fim = true;
+        if (typeof GM_removeValueChangeListener === 'function') GM_removeValueChangeListener(ouvinte);
+        resolve({ ok: false, erro: 'O FCLM pediu login e nenhuma aba do FCLM respondeu. Abra o fclm-portal.amazon.com logado (com este script) e tente de novo.' });
+      }, 45000);
+      GM_setValue('fclmDet_req', Object.assign({ id, ts: Date.now() }, pedido));
+    });
+    window.addEventListener('message', async (ev) => {
+      if (ev.source !== window || ev.origin !== location.origin) return;
+      const m = ev.data || {};
+      if (m.tipo === 'hc-fclm-ping') { window.postMessage({ tipo: 'hc-fclm-pong', versao: GM_info.script.version }, location.origin); return; }
+      if (m.tipo !== 'hc-fclm-detalhe' || !m.pedido) return;
+      const responder = (res) => window.postMessage({ tipo: 'hc-fclm-detalhe-res', pedido: m.pedido, res }, location.origin);
+      const ids = [m.fclm_id, m.login].filter(idSeguro);
+      const wh = idSeguro(m.warehouse) ? m.warehouse : '';
+      if (!ids.length || !wh) return responder({ ok: false, erro: 'Sem login/ID do FCLM para consultar.' });
+      try {
+        const dados = await montarDetalhe(textoDireto, fotoDireta, wh, ids[0], 60);
+        return responder({ ok: true, via: 'direto', dados });
+      } catch (e) {
+        if (e.message !== 'LOGIN_FCLM' && !/HTTP 40[13]|conexão/i.test(e.message)) return responder({ ok: false, erro: e.message });
+      }
+      responder(await viaAbaFCLM({ wh, empId: ids[0] }));
+    });
+    window.postMessage({ tipo: 'hc-fclm-pong', versao: GM_info.script.version }, location.origin);
     return;
   }
 
   // ===========================================================================
   // CONFIG
   // ===========================================================================
-  const BASE = 'https://fclm-portal.amazon.com';
-  const TZ_OFFSET = '-0300'; // horario do site (America/Sao_Paulo)
   const LS = 'fclmPresenca_v1';
   const MAX_PAR = 3;        // consultas simultaneas ao FCLM (mais que isso gera HTTP 429)
   const GAP_MS = 150;       // pausa entre consultas de cada fila
@@ -77,12 +222,10 @@
   // ===========================================================================
   // UTIL
   // ===========================================================================
-  const pad = (n) => String(n).padStart(2, '0');
-  const fD = (d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  const fD =(d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
   const fHM = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const num = (s) => { const v = parseFloat(String(s == null ? '' : s).replace(/[,\s%]/g, '')); return isFinite(v) ? v : 0; };
-  const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const f1 =(v) => (Math.round(v * 10) / 10).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const f0 = (v) => Math.round(v).toLocaleString('pt-BR');
   function floor15(d) { const x = new Date(d); x.setSeconds(0, 0); x.setMinutes(Math.floor(x.getMinutes() / 15) * 15); return x; }
   // janela intraday do FCLM (blocos de 15 min). Relogio do PC precisa estar no fuso do site.
@@ -109,26 +252,10 @@
       }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const t = await r.text();
-      if (/<html/i.test(t.slice(0, 400)) && /midway|sign[ -]?in/i.test(t.slice(0, 4000)) && /<form/i.test(t)) throw new Error('Sessão do FCLM expirada: recarregue a página');
+      if (pareceLoginFCLM(t)) throw new Error('Sessão do FCLM expirada: recarregue a página');
       return t;
     }
     throw new Error('HTTP 429 depois de 5 tentativas (FCLM limitou as consultas)');
-  }
-  function parseCSV(text) {
-    const rows = []; let row = [], f = '', q = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
-      else if (c === '"') q = true;
-      else if (c === ',') { row.push(f); f = ''; }
-      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
-      else f += c;
-    }
-    if (f !== '' || row.length) { row.push(f); rows.push(row); }
-    const R = rows.filter((r) => r.some((x) => String(x).trim() !== ''));
-    if (!R.length) return [];
-    const H = R[0].map((h) => h.trim());
-    return R.slice(1).map((r) => { const o = {}; H.forEach((h, i) => { o[h] = (r[i] == null ? '' : String(r[i]).trim()); }); return o; });
   }
   async function pool(items, worker, onp, par) {
     const out = new Array(items.length); let i = 0, done = 0;
@@ -171,37 +298,34 @@
   }
 
   // Detalhe da pessoa: Time Details (segmentos) + Activity Details (bipes)
-  function dayRange() {
-    const d = new Date(); const s = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const n = new Date(d.getTime() + 86400000); const e = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
-    return { start: `${s}T00:00:00${TZ_OFFSET}`, end: `${e}T00:00:00${TZ_OFFSET}` };
-  }
-  // Ultimas N horas (cobre turno da noite que passa da meia-noite).
-  const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${TZ_OFFSET}`;
-  function lastHoursRange(h) { const now = new Date(); return { start: isoLocal(new Date(now.getTime() - h * 3600000)), end: isoLocal(new Date(now.getTime() + 3600000)) }; }
   async function loadSegments(id, range) {
-    const r = range || dayRange();
-    const html = await getText(`${BASE}/employee/timeDetails?employeeId=${encodeURIComponent(id)}&warehouseId=${cfg.wh}&startTime=${encodeURIComponent(r.start)}&endTime=${encodeURIComponent(r.end)}`);
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const segs = [];
-    doc.querySelectorAll('table.ganttChart tr').forEach((tr) => {
-      const cls = tr.className || '';
-      if (!/function-seg|clock-seg/.test(cls)) return;
-      const tds = Array.from(tr.querySelectorAll('td'));
-      if (tds.length < 4) return;
-      const title = tds[0].textContent.replace(/\s+/g, ' ').trim();
-      const [proc, fn] = title.split('♦').map((x) => (x || '').trim());
-      segs.push({ type: /clock-seg/.test(cls) ? 'clock' : 'function', cls, proc, fn: fn || '', start: tds[1].textContent.trim(), end: tds[2].textContent.trim(), dur: tds[3].textContent.trim(), direct: /\bdirect\b/.test(cls) });
-    });
-    const tot = (doc.querySelector('.totSummary th:last-child') || {}).textContent || '';
-    return { segs, tot: tot.replace(/\s+/g, ' ').trim() };
+    return parseTimeDetails(await getText(tdUrl(cfg.wh, id, range || dayRange())));
   }
   async function loadEvents(id) {
-    const r = dayRange();
-    const t = await getText(`${BASE}/employee/activityDetails?employeeId=${encodeURIComponent(id)}&warehouseId=${cfg.wh}&startTime=${encodeURIComponent(r.start)}&endTime=${encodeURIComponent(r.end)}&reportFormat=CSV`);
+    const t = await getText(adUrl(cfg.wh, id, dayRange(), 'CSV'));
     return parseCSV(t).filter((e) => e['Event Date/Time']);
   }
-  const evTime = (s) => { const m = String(s).match(/(\d{4})\/(\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d)/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null; };
+
+  // PONTE INVERSA: a aba do HC (ficha do Tree) pede o detalhe de uma pessoa e
+  // esta aba do FCLM, que tem a sessão da Amazon, busca e devolve.
+  async function fotoNaAbaFCLM(url) {
+    const r = await fetch(url, { credentials: 'include' });
+    if (!r.ok) return '';
+    const b = await r.blob();
+    if (!/^image\//.test(b.type || '')) return '';
+    return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ok(''); fr.readAsDataURL(b); });
+  }
+  GM_addValueChangeListener('fclmDet_req', async (_k, _o, req, remote) => {
+    if (!remote || !req || !req.id || Date.now() - (req.ts || 0) > 60000) return;
+    if (!idSeguro(req.wh) || !idSeguro(req.empId)) return;
+    await sleep(Math.random() * 400); // várias abas do FCLM: só uma atende
+    if ((GM_getValue('fclmDet_atendido', '') || '') === req.id) return;
+    GM_setValue('fclmDet_atendido', req.id);
+    let res;
+    try { res = { id: req.id, ok: true, via: 'aba do FCLM', dados: await montarDetalhe(getText, fotoNaAbaFCLM, req.wh, req.empId, 60) }; }
+    catch (e) { res = { id: req.id, ok: false, erro: e.message }; }
+    GM_setValue('fclmDet_res', res);
+  });
 
   // ===========================================================================
   // ENVIO AO HC OVERVIEW (auditoria do Tree; o HC não altera status com isso)

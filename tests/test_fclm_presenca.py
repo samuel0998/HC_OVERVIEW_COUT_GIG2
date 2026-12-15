@@ -50,6 +50,13 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([p["nome"] for p in r["fclm_sem_hc"]], ["NINGUEM,Fulano"])
         self.assertNotIn(5, r["por_id"])
 
+    def test_overlay_leva_dados_da_ficha(self):
+        hc = [_hc(1, "Joao Silva", "INBOUND", login="jsilva")]
+        fclm = [{"nome": "SILVA,Joao", "login": "jsilva", "fclm_id": "123", "gestor": "Maria",
+                 "setor": "Inbound", "processo": "Stow to Prime", "funcao": "Stow", "uph": 80.5, "horas": 0.5}]
+        o = auditar_presenca(hc, fclm, "BLUE DAY")["por_id"][1]
+        self.assertEqual((o["fclm_id"], o["gestor"], o["horas"], o["nome_fclm"]), ("123", "Maria", 0.5, "SILVA,Joao"))
+
     def test_ls_registrado_no_destino_nao_e_sinalizado(self):
         # Em LS o HC guarda a área de DESTINO em `area`.
         hc = [_hc(1, "Joao Silva", "OUTBOUND", status="LS")]

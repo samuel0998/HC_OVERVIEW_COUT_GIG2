@@ -57,6 +57,28 @@
     <div id="treeBoard" class="tree-board"></div>
 </div>
 
+<!-- Ficha do colaborador (clique no card) -->
+<div id="fichaModal" class="modal hidden" onclick="if (event.target === this) fecharFicha()">
+    <div class="card ficha-box" role="dialog" aria-modal="true" aria-labelledby="fichaNome">
+        <button type="button" class="ficha-fechar" onclick="fecharFicha()" aria-label="Fechar">✕</button>
+        <div class="ficha-topo">
+            <div id="fichaFoto" class="ficha-foto"></div>
+            <div style="min-width:0;">
+                <h2 id="fichaNome"></h2>
+                <div id="fichaSub" class="ficha-sub"></div>
+            </div>
+        </div>
+        <div class="ficha-grid">
+            <section><h3>HC</h3><div id="fichaHC" class="ficha-kv"></div></section>
+            <section><h3 id="fichaFclmTitulo">FCLM (retrato)</h3><div id="fichaFclm" class="ficha-kv"></div></section>
+        </div>
+        <section class="ficha-vivo">
+            <h3>Ao vivo no FCLM <button type="button" id="fichaRecarregar" class="link-btn" onclick="carregarFichaVivo()">atualizar</button></h3>
+            <div id="fichaVivo"></div>
+        </section>
+    </div>
+</div>
+
 <script>
 const treeTurno = document.getElementById('treeTurno');
 const treeBusca = document.getElementById('treeBusca');
@@ -179,6 +201,138 @@ async function carregarAuditoria() {
     renderizarBoard();
 }
 
+// ── Ficha do colaborador ──
+// HC + retrato do FCLM vêm do servidor. O "ao vivo" (Time Details, bipes,
+// foto) só o userscript consegue buscar, porque precisa da sessão da Amazon
+// deste navegador: a página pede por postMessage e o script responde.
+let fichaItem = null;
+let scriptFclmVersao = null;
+let fichaPedido = 0;
+window.addEventListener('message', (ev) => {
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    const m = ev.data || {};
+    if (m.tipo === 'hc-fclm-pong') scriptFclmVersao = m.versao || '?';
+    if (m.tipo === 'hc-fclm-detalhe-res' && m.pedido === fichaPedido) renderFichaVivo(m.res || {});
+});
+window.postMessage({ tipo: 'hc-fclm-ping' }, location.origin);
+
+function versaoMinima(v, min) {
+    const a = String(v || '0').split('.').map(Number), b = min.split('.').map(Number);
+    for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; }
+    return true;
+}
+function kv(pares) {
+    return pares.filter(([, v]) => v !== null && v !== undefined && v !== '')
+        .map(([k, v]) => `<div>${escFclm(k)}</div><div>${v}</div>`).join('') || '<div style="grid-column:1/-1;color:var(--muted);">—</div>';
+}
+function iniciais(nome) {
+    return String(nome || '?').trim().split(/\s+/).filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
+}
+function acharItem(id) {
+    return Object.values(dadosAreas).flat().find(i => i.id === id) || null;
+}
+function abrirFicha(e, id) {
+    if (e.target.closest('button, a')) return;
+    const item = acharItem(id);
+    if (!item) return;
+    fichaItem = item;
+    const a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(id)] || null) : null;
+    document.getElementById('fichaFoto').innerHTML = `<span>${escFclm(iniciais(item.nome_completo))}</span>`;
+    document.getElementById('fichaNome').textContent = item.nome_completo;
+    document.getElementById('fichaSub').innerHTML =
+        `${escFclm(item.cargo_exibicao || item.cargo || '')}${item.login ? ' · ' + escFclm(item.login) : ''} · <span class="badge ${STATUS_BADGE_CLASS[item.status] || 'operacional'}">${escFclm(item.status)}</span>`;
+    document.getElementById('fichaHC').innerHTML = kv([
+        ['Área', escFclm(item.area || 'Sem área')],
+        ['Turno', escFclm(item.turno)],
+        ['Agência', escFclm(item.agencia)],
+        ['Job (HC)', escFclm(item.job)],
+        ['Status agendado', escFclm(item.status_agendado)],
+        ['LS: origem', item.ls_area_origem ? escFclm(`${item.ls_area_origem} · ${item.ls_turno_origem}`) : ''],
+        ['LS: retorna em', escFclm(item.ls_retorno_em || item.ls_retorno_data || '')],
+        ['HE (turno extra)', escFclm(item.hora_extra_turno)],
+    ]);
+    const titulo = document.getElementById('fichaFclmTitulo');
+    const fclm = document.getElementById('fichaFclm');
+    if (!a) {
+        titulo.textContent = 'FCLM (retrato)';
+        fclm.innerHTML = `<div style="grid-column:1/-1;color:var(--muted);">${auditoria && auditoria.disponivel ? 'Não apareceu no retrato do FCLM.' : 'Ligue a Auditoria FCLM para ver o retrato.'}</div>`;
+    } else {
+        titulo.textContent = `FCLM (retrato de ${new Date(auditoria.coletado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})`;
+        const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
+        fclm.innerHTML = a.presente ? kv([
+            ['Presença', '<span class="ficha-ok">presente</span>' + (a.fonte === 'login' ? ' · confirmado pelo login' : ' · casado pelo nome')],
+            ['Setor', escFclm(a.setor_fclm)],
+            ['Processo ♦ função', proc],
+            ['Rate', (typeof a.uph === 'number' && a.uph > 0) ? `<strong>${a.uph.toFixed(1)} UPH</strong>` : ''],
+            ['Tempo na função', (typeof a.horas === 'number' && a.horas > 0) ? `${Math.round(a.horas * 60)} min na janela` : ''],
+            ['Último segmento até', escFclm(a.ultimo_fim)],
+            ['Gestor (FCLM)', escFclm(a.gestor)],
+            ['ID FCLM', escFclm(a.fclm_id)],
+            ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
+        ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`;
+    }
+    document.getElementById('fichaModal').classList.remove('hidden');
+    document.addEventListener('keydown', fecharFichaEsc);
+    carregarFichaVivo();
+}
+function fecharFicha() {
+    document.getElementById('fichaModal').classList.add('hidden');
+    document.removeEventListener('keydown', fecharFichaEsc);
+    fichaItem = null;
+    fichaPedido++;
+}
+function fecharFichaEsc(e) { if (e.key === 'Escape') fecharFicha(); }
+
+function carregarFichaVivo() {
+    const box = document.getElementById('fichaVivo');
+    if (!fichaItem) return;
+    const url = '/static/userscripts/fclm-presenca-setor.user.js';
+    if (!scriptFclmVersao || !versaoMinima(scriptFclmVersao, '1.6.0')) {
+        box.innerHTML = `<p class="ficha-muted">Para ver o detalhe ao vivo (último processo, bipes, rate e foto), este navegador precisa do script do FCLM <strong>1.6.0 ou mais novo</strong>${scriptFclmVersao ? ` (está na ${escFclm(scriptFclmVersao)})` : ''}. <a href="${url}" target="_blank">Instalar / atualizar o script</a> e recarregue esta página.</p>`;
+        return;
+    }
+    const a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(fichaItem.id)] || {}) : {};
+    fichaPedido++;
+    box.innerHTML = '<p class="ficha-muted">Buscando no FCLM (Time Details e Activity Details)...</p>';
+    window.postMessage({
+        tipo: 'hc-fclm-detalhe', pedido: fichaPedido,
+        login: fichaItem.login || '', fclm_id: a.fclm_id || '',
+        warehouse: (auditoria && auditoria.warehouse) || {{ (session.get('fc') or config.get('DEFAULT_FC') or 'GIG2') | tojson }},
+    }, location.origin);
+}
+function renderFichaVivo(res) {
+    const box = document.getElementById('fichaVivo');
+    if (!res.ok) { box.innerHTML = `<p class="ficha-bad">${escFclm(res.erro || 'Não deu para buscar no FCLM.')}</p>`; return; }
+    const d = res.dados || {};
+    if (d.foto) document.getElementById('fichaFoto').innerHTML = `<img src="${escFclm(d.foto)}" alt="">`;
+    const up = d.ultimo_processo;
+    const b = d.ultimo_bipe;
+    const cls = !b ? 'ficha-bad' : b.min_atras <= 5 ? 'ficha-ok' : b.min_atras <= 15 ? 'ficha-warn' : 'ficha-bad';
+    let h = `<div class="ficha-kv">${kv([
+        ['Relógio', d.no_relogio ? '<span class="ficha-ok">no relógio</span>' : '<span class="ficha-bad">fora do relógio</span>'],
+        ['Último processo', up ? `<strong>${escFclm(up.proc)}</strong>${up.fn ? ' ♦ ' + escFclm(up.fn) : ''}` : '<span class="ficha-muted">sem função lançada nas últimas 14 h</span>'],
+        ['Desde → até', up ? `${escFclm(up.start)} → ${escFclm(up.end)} (${up.direct ? 'direto' : 'indireto'})` : ''],
+        ['Rate últimos 60 min', d.rate ? `<strong>${d.rate.por_hora} un/h</strong> · ${escFclm(d.rate.acao)} (${d.rate.unidades} un)` : '<span class="ficha-muted">sem bipes EACH no período</span>'],
+        ['Último bipe', b ? `<span class="${cls}">${escFclm(b.hora)} · há ${b.min_atras} min</span>` : '<span class="ficha-bad">nenhum bipe hoje</span>'],
+        ['Ação / unidade', b ? `${escFclm(b.acao)} · ${escFclm(b.unidade)} · qtd ${escFclm(b.qtd)}` : ''],
+        ['Item / ferramenta', b ? `${escFclm(b.item)} · ${escFclm(b.ferramenta)} · ${escFclm(b.classe)}` : ''],
+        ['Time on Task hoje', escFclm(d.time_on_task)],
+    ])}</div>`;
+    if ((d.funcoes || []).length) {
+        h += '<h4>Últimas funções</h4><div class="ficha-tab"><table><tr><th>Processo ♦ Função</th><th>Início</th><th>Fim</th><th>Dur.</th></tr>'
+            + d.funcoes.map(f => `<tr><td>${escFclm(f.processo)}${f.funcao ? ' ♦ ' + escFclm(f.funcao) : ''}</td><td>${escFclm(f.inicio)}</td><td>${escFclm(f.fim)}</td><td>${escFclm(f.duracao)}</td></tr>`).join('')
+            + '</table></div>';
+    }
+    if ((d.bipes || []).length) {
+        h += '<h4>Últimos bipes</h4><div class="ficha-tab"><table><tr><th>Hora</th><th>Ação</th><th>Unid.</th><th>Qtd</th><th>Item</th></tr>'
+            + d.bipes.map(e => `<tr><td>${escFclm(String(e.hora).replace(/^\d{4}\/\d\d\/\d\d /, '').replace(/ GMT.*$/, ''))}</td><td>${escFclm(e.acao)}</td><td>${escFclm(e.unidade)}</td><td>${escFclm(e.qtd)}</td><td>${escFclm(e.item)}</td></tr>`).join('')
+            + '</table></div>';
+    }
+    const l = d.links || {};
+    h += `<p class="ficha-muted" style="margin-top:8px;">Fonte: ${escFclm(res.via || 'FCLM')} · ${l.time_details ? `<a href="${escFclm(l.time_details)}" target="_blank" rel="noopener">Abrir Time Details</a>` : ''}${l.activity_details ? ` · <a href="${escFclm(l.activity_details)}" target="_blank" rel="noopener">Abrir Activity Details</a>` : ''}</p>`;
+    box.innerHTML = h;
+}
+
 function salvarTurnoPreferido(turno) {
     try { localStorage.setItem('tree_turno', turno); } catch (e) { /* ignore */ }
 }
@@ -200,6 +354,7 @@ function cardHtml(item, area) {
         : '';
     return `
     <article class="tree-card" draggable="${podeArrastarEsteCard}" data-id="${item.id}" data-turno="${item.turno || ''}"
+             onclick="abrirFicha(event, ${item.id})" title="Clique para abrir a ficha"
              ondragstart="treeDragStart(event, ${item.id}, '${(item.turno || '').replace(/'/g, "\\'")}', '${area.replace(/'/g, "\\'")}')"
              ondragend="treeDragEnd(event)">
         <div class="tree-card-top">
@@ -490,6 +645,31 @@ async function treeDrop(e, areaDestino) {
 }
 .tree-card:hover { transform: translateY(-2px); box-shadow: 0 4px 10px rgba(0,0,0,.10); border-color: var(--primary); }
 .tree-card[draggable="false"] { cursor: default; opacity: .92; }
+.tree-card { cursor: pointer; }
+.ficha-box { position: relative; width: min(880px, 94vw); max-height: 90vh; overflow: auto; padding: 22px 24px; }
+.ficha-fechar { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); }
+.ficha-topo { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; padding-right: 24px; }
+.ficha-topo h2 { margin: 0; font-size: 20px; color: var(--primary); }
+.ficha-sub { margin-top: 4px; font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ficha-foto { width: 72px; height: 72px; flex: 0 0 72px; border-radius: 50%; overflow: hidden; background: var(--primary); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; }
+.ficha-foto img { width: 100%; height: 100%; object-fit: cover; }
+.ficha-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.ficha-box h3 { margin: 0 0 8px; font-size: 14px; color: var(--primary); display: flex; gap: 10px; align-items: baseline; }
+.ficha-box h4 { margin: 14px 0 6px; font-size: 13px; color: var(--primary); }
+.ficha-box section { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.ficha-vivo { margin-top: 16px; }
+.ficha-kv { display: grid; grid-template-columns: 150px 1fr; gap: 5px 10px; font-size: 13px; }
+.ficha-kv > div:nth-child(odd) { color: var(--muted); }
+.ficha-tab { overflow-x: auto; }
+.ficha-tab table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.ficha-tab th, .ficha-tab td { border: 1px solid var(--border); padding: 4px 6px; text-align: left; white-space: nowrap; }
+.ficha-tab th { background: #f3f6fa; }
+.ficha-ok { color: #067d62; font-weight: 700; }
+.ficha-warn { color: #b7791f; font-weight: 700; }
+.ficha-bad { color: #c40000; font-weight: 700; }
+.ficha-muted { color: var(--muted); font-size: 13px; margin: 0; }
+@media (max-width: 600px) { .ficha-kv { grid-template-columns: 1fr; } .ficha-kv > div:nth-child(odd) { margin-top: 6px; } .ficha-box { padding: 18px 16px; } }
 .tree-card.dragging { opacity: .4; }
 .tree-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .tree-card-top strong { font-size: 13px; color: var(--primary); }

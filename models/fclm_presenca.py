@@ -185,6 +185,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
                     "funcao": v.get("funcao") or "",
                     "uph": None,
                     "ultimo_fim": v.get("ultimo_fim") or "",
+                    "no_relogio": bool(v.get("no_relogio")),
                 }
                 casados.setdefault(c.id, p)
 
@@ -207,6 +208,12 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None):
             "ls_registrado": c.status == "LS",
             "fonte": fonte,
             "ultimo_fim": p.get("ultimo_fim") or "",
+            # Ficha do Tree: dados extras do retrato (vazios na verificação por login).
+            "fclm_id": str(p.get("fclm_id") or ""),
+            "nome_fclm": p.get("nome") or "",
+            "gestor": p.get("gestor") or "",
+            "horas": p.get("horas"),
+            "no_relogio": p.get("no_relogio"),
         }
         if area_fclm and area_hc in AREAS_COMPARAVEIS and area_fclm != area_hc:
             overlay["ls_detectado"] = True
