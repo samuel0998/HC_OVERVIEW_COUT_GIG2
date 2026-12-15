@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.2
+// @version      1.6.3
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
+// @match        https://hcoverviewcout.online/*
+// @match        https://hcoverviewcoutgig2-production.up.railway.app/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_xmlhttpRequest
@@ -117,7 +119,8 @@
   // logada: recebe o pedido pelo armazenamento do Tampermonkey (compartilhado
   // entre abas), chama a API do HC com a sessão dela e devolve a resposta.
   // ===========================================================================
-  if (/\.hcoverviewcout\.online$/i.test(location.hostname)) {
+  // Aba do HC: domínio próprio ou o endereço do Railway.
+  if (/(^|\.)hcoverviewcout\.online$|^hcoverviewcoutgig2-production\.up\.railway\.app$/i.test(location.hostname)) {
     GM_addValueChangeListener('fclmPonte_req', async (_k, _old, req, remote) => {
       if (!remote || !req || !req.id) return;
       // Só a API da auditoria FCLM passa pela ponte.
