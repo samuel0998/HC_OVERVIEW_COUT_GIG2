@@ -95,12 +95,42 @@ class AuditoriaRegraTest(unittest.TestCase):
         hc = [_hc(1, "Ana Noite", "OUTBOUND", turno="RED NIGHT", login="anoite"),
               _hc(2, "Bia Noite", "OUTBOUND", turno="RED NIGHT", login="bnoite")]
         verif = [{"hc_id": 1, "login": "anoite", "presente": True, "setor": "Outbound", "ultimo_fim": "12/15-06:58:00", "mapeamento": True},
-                 {"hc_id": 2, "login": "bnoite", "presente": True, "setor": "Outbound", "ultimo_fim": "", "mapeamento": True}]
+                 {"hc_id": 2, "login": "bnoite", "presente": True, "setor": "Outbound", "processo": "Pick", "ultimo_fim": "", "mapeamento": True}]
         r = auditar_presenca(hc, [], "BLUE DAY", verificacao=verif, horarios={"RED NIGHT": (19, 0)},
                              momento_verificacao=datetime(2026, 12, 15, 11, 28))
         self.assertEqual([x["login"] for x in r["turno_anterior"]], ["anoite"])
         self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
         self.assertTrue(r["por_id"][2]["he"])
+
+    def test_he_exige_producao_no_dia(self):
+        """Sem processo lançado (só Time on Task), processo Time on Task ou
+        nenhum bipe hoje: fica fora da HE (e sem VTE). bipes_hoje None = não
+        consultado, não pesa."""
+        hc = [_hc(1, "Sem Funcao", "OUTBOUND", turno="RED NIGHT", login="semfun"),
+              _hc(2, "Sem Bipe", "OUTBOUND", turno="RED NIGHT", login="sembipe"),
+              _hc(3, "Com Bipe", "OUTBOUND", turno="RED NIGHT", login="combipe"),
+              _hc(4, "Nao Consultado", "OUTBOUND", turno="RED NIGHT", login="naocons"),
+              _hc(5, "So Tot", "OUTBOUND", turno="RED NIGHT", login="sotot")]
+        base = {"presente": True, "setor": "Outbound", "ultimo_fim": "", "mapeamento": True}
+        verif = [dict(base, hc_id=1, login="semfun", processo=""),
+                 dict(base, hc_id=2, login="sembipe", processo="Pick", bipes_hoje=0),
+                 dict(base, hc_id=3, login="combipe", processo="Pick", bipes_hoje=12),
+                 dict(base, hc_id=4, login="naocons", processo="Pick", bipes_hoje=None),
+                 dict(base, hc_id=5, login="sotot", processo="Time On Task")]
+        r = auditar_presenca(hc, [], "BLUE DAY", verificacao=verif, horarios={"RED NIGHT": (19, 0)},
+                             momento_verificacao=datetime(2026, 12, 15, 11, 28))
+        self.assertEqual(sorted(x["login"] for x in r["he"]), ["combipe", "naocons"])
+        self.assertEqual(sorted(x["login"] for x in r["sem_producao"]), ["sembipe", "semfun", "sotot"])
+        self.assertFalse(r["por_id"][2]["he"])
+        self.assertEqual(r["por_id"][2]["motivo_turno"], "nenhum bipe hoje")
+
+    def test_retrato_sem_lancamento_nao_vira_he(self):
+        hc = [_hc(1, "Maria Noite", "OUTBOUND", turno="RED NIGHT")]
+        fclm = [{"nome": "NOITE,Maria", "setor": "Sem lançamento", "processo": "(sem função lançada na janela)"}]
+        r = auditar_presenca(hc, fclm, "BLUE DAY", horarios={"RED NIGHT": (19, 0)},
+                             momento_retrato=datetime(2026, 12, 15, 11, 28))
+        self.assertEqual(r["he"], [])
+        self.assertEqual([x["nome_completo"] for x in r["sem_producao"]], ["Maria Noite"])
 
     def test_nome_com_erro_de_digitacao_do_fclm(self):
         hc = [_hc(1, "Arthur Filipe Da Silva Pereira", "INBOUND", login="filipeaj"),

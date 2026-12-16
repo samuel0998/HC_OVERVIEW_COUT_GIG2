@@ -241,6 +241,9 @@ function renderizarPainelAuditoria() {
             p => linhaAuditoria(linkFicha(p),
                 `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)}${sep}última atividade ${escFclm(p.hora_atividade)}${sep}FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}`,
                 botoesAcaoAuditoria(p, 'he')), 'alerta')}
+        ${listaAuditoriaHtml('semprod', 'Outro turno sem produção', 'Não conta como HE nem VTE: sem processo lançado (só Time on Task) ou nenhum bipe hoje', auditoria.sem_producao || [],
+            p => linhaAuditoria(linkFicha(p),
+                `${escFclm(p.turno)}${sep}<strong>${escFclm(p.motivo_turno)}</strong>${p.hora_atividade ? sep + 'última atividade ' + escFclm(p.hora_atividade) : ''}${p.setor_fclm ? sep + 'FCLM: ' + escFclm(p.setor_fclm) : ''}`, ''), '')}
         ${listaAuditoriaHtml('proprio', 'No próprio turno pela escala', 'Terminando o turno anterior ou chegando', auditoria.turno_anterior || [],
             p => linhaAuditoria(`<strong>${escFclm(p.nome_completo)}</strong>${p.login ? ' · ' + escFclm(p.login) : ''}`,
                 `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)})${sep}última atividade ${escFclm(p.hora_atividade)}`, ''), '')}
@@ -417,6 +420,7 @@ function abrirFicha(e, id) {
             ['ID FCLM', escFclm(a.fclm_id)],
             ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
             ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: ${escFclm(a.motivo_turno)} · última atividade ${escFclm(a.hora_atividade)}</span>`
+                : a.situacao_turno === 'sem_producao' ? `Fora do turno, mas não é HE: ${escFclm(a.motivo_turno)}`
                 : a.situacao_turno === 'turno_anterior' ? `${escFclm(a.motivo_turno)} (fim ${escFclm(a.fim_turno)})` : ''],
             ['Aplicar', acoesFicha(item, a)],
         ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`
@@ -511,6 +515,17 @@ function renderFichaVivo(res) {
     const l = d.links || {};
     h += `<p class="ficha-muted" style="margin-top:8px;">Fonte: ${escFclm(res.via || 'FCLM')} · ${l.time_details ? `<a href="${escFclm(l.time_details)}" target="_blank" rel="noopener">Abrir Time Details</a>` : ''}${l.activity_details ? ` · <a href="${escFclm(l.activity_details)}" target="_blank" rel="noopener">Abrir Activity Details</a>` : ''}</p>`;
     box.innerHTML = h;
+    // Sem bipe hoje não é HE nem VTE: tira o botão de VTE da ficha.
+    if (!b) {
+        document.querySelectorAll('#fichaFclm .fclm-acoes button').forEach(btn => {
+            if (/aplicarAuditoria\('VTE'/.test(btn.getAttribute('onclick') || '')) {
+                const nota = document.createElement('span');
+                nota.className = 'ficha-muted';
+                nota.textContent = 'Sem VTE: nenhum bipe hoje no FCLM.';
+                btn.replaceWith(nota);
+            }
+        });
+    }
 }
 
 function salvarTurnoPreferido(turno) {

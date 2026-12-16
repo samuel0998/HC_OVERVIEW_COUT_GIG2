@@ -100,6 +100,26 @@ def classificar_fora_do_turno(turno_hc, momento, horarios):
     return "he", fim.strftime("%H:%M"), f"depois do fim do turno ({fim:%H:%M})"
 
 
+def motivo_sem_producao(p):
+    """Quem é de outro turno só conta como HE (e só pode virar VTE) se produziu
+    no dia. Regras do usuário (16/12/2026):
+      - sem processo lançado (só tempo pago no Time on Task, sem função) = não é HE;
+      - processo "Time on Task" sai do relatório de HE;
+      - nenhum bipe hoje (Activity Details) = não é HE nem VTE.
+    bipes_hoje só vem da verificação por login; None = não consultado (não pesa).
+    Devolve o motivo ('' se produziu)."""
+    processo = str(p.get("processo") or "").strip()
+    setor = str(p.get("setor") or "").strip().lower()
+    if not processo or processo.startswith("(") or setor == "sem lançamento":
+        return "sem processo lançado no dia (só tempo no Time on Task)"
+    if "time on task" in processo.lower():
+        return "só Time on Task, sem processo produtivo"
+    bipes = p.get("bipes_hoje")
+    if bipes is not None and int(bipes) <= 0:
+        return "nenhum bipe hoje"
+    return ""
+
+
 def _momento_atividade(ultimo_fim, referencia):
     """'12/15-10:53:12' (Time Details) -> datetime; vazio = segmento em aberto,
     vale a hora da coleta (referencia)."""
@@ -331,7 +351,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
 
     turno = (turno or "").strip().upper()
     por_id, faltas, ls_detectados, outro_turno = {}, [], [], []
-    he, turno_anterior = [], []
+    he, turno_anterior, sem_producao = [], [], []
     for c in colaboradores:
         turno_hc = (c.turno or "").strip().upper()
         no_turno = turno_hc in (turno, "ADM")
@@ -348,7 +368,11 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             retrato = p
             p = None
             if v.get("presente") and retrato is not None:
-                p = dict(retrato, no_relogio=bool(v.get("no_relogio")), ultimo_fim=v.get("ultimo_fim") or "")
+                p = dict(retrato, no_relogio=bool(v.get("no_relogio")), ultimo_fim=v.get("ultimo_fim") or "",
+                         bipes_hoje=v.get("bipes_hoje"))
+                if not str(v.get("processo") or "").strip():
+                    # Login sem função lançada nas últimas 14 h: vale o login.
+                    p["processo"], p["funcao"] = "", ""
             elif v.get("presente"):
                 p = {
                     "setor": v.get("setor") or "",
@@ -357,6 +381,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
                     "uph": None,
                     "ultimo_fim": v.get("ultimo_fim") or "",
                     "no_relogio": bool(v.get("no_relogio")),
+                    "bipes_hoje": v.get("bipes_hoje"),
                 }
                 casados.setdefault(c.id, p)
 
@@ -395,6 +420,10 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             # Última atividade: fim do último segmento (verificação) ou a coleta.
             momento = _momento_atividade(p.get("ultimo_fim"), momento_verificacao if fonte == "login" else momento_retrato)
             situacao, fim, motivo = classificar_fora_do_turno(turno_hc, momento, horarios)
+            if situacao == "he":
+                sem = motivo_sem_producao(p)
+                if sem:
+                    situacao, motivo = "sem_producao", sem
             overlay["situacao_turno"] = situacao or ""
             overlay["fim_turno"] = fim
             overlay["motivo_turno"] = motivo
@@ -406,6 +435,8 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
                 he.append(item)
             elif situacao == "turno_anterior":
                 turno_anterior.append(item)
+            elif situacao == "sem_producao":
+                sem_producao.append(item)
 
     return {
         "por_id": por_id,
@@ -415,6 +446,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         "outro_turno": outro_turno,
         "he": he,
         "turno_anterior": turno_anterior,
+        "sem_producao": sem_producao,
         "casamento": "login" if por_fclm_id else "nome",
         "casados_por_login": sum(1 for v in casado_por.values() if v == "login"),
         "casados_por_nome": sum(1 for v in casado_por.values() if v == "nome"),

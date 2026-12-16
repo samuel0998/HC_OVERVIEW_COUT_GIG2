@@ -203,7 +203,9 @@ def turno_atual_para_fclm():
     # Não contam falta.
     ids_lista = {c["hc_id"] for c in lista}
     mapear = [
-        {"hc_id": c.id, "login": c.login.strip()}
+        # turno: o script conta os bipes do dia de quem é de OUTRO turno e está
+        # no FC (sem bipe hoje não é HE nem VTE - ver motivo_sem_producao).
+        {"hc_id": c.id, "login": c.login.strip(), "turno": (c.turno or "").strip().upper()}
         for c in colaboradores
         if c.id not in ids_lista and (c.login or "").strip()
     ]
@@ -221,6 +223,16 @@ def turno_atual_para_fclm():
         "mapear": mapear,
         "sem_login": sem_login,
     })
+
+
+def _int_ou_none(valor):
+    """Contagem de bipes do dia; None quando o script não consultou."""
+    if valor is None or valor == "":
+        return None
+    try:
+        return max(0, int(valor))
+    except (TypeError, ValueError):
+        return None
 
 
 @fclm_bp.route("/api/fclm/verificacao", methods=["POST"])
@@ -259,6 +271,7 @@ def receber_verificacao_fclm():
             "erro": str(r.get("erro") or "")[:200],
             "fclm_id": "".join(ch for ch in str(r.get("fclm_id") or "") if ch.isdigit())[:30],
             "mapeamento": bool(r.get("mapeamento")),
+            "bipes_hoje": _int_ou_none(r.get("bipes_hoje")),
         })
 
     db.session.add(FCLMVerificacaoTurno(
@@ -365,6 +378,7 @@ def auditoria_fclm_tree():
         "outro_turno": resultado["outro_turno"],
         "he": resultado["he"],
         "turno_anterior": resultado["turno_anterior"],
+        "sem_producao": resultado["sem_producao"],
         "casamento": resultado["casamento"],
         "casados_por_login": resultado["casados_por_login"],
         "casados_por_nome": resultado["casados_por_nome"],

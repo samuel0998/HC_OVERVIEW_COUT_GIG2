@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.4
+// @version      1.6.5
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -446,6 +446,18 @@
       const paginas = {};
       resultados.forEach((r) => (r.empIds || []).forEach((x) => { paginas[x] = (paginas[x] || 0) + 1; }));
       resultados.forEach((r) => { r.fclm_id = (r.empIds || []).find((x) => paginas[x] === 1) || ''; delete r.empIds; });
+      // Regra do HC: de outro turno no FC só é HE/VTE se bipou hoje. Conta os
+      // bipes do dia (Activity Details) só desses - quem tem função lançada e é
+      // de outro turno. Sem ID do FCLM confiável não consulta (não pesa).
+      const turnoDe = {}; todos.forEach((c) => { turnoDe[c.hc_id] = (c.turno || '').toUpperCase(); });
+      const candidatos = resultados.filter((r) => r.mapeamento && r.presente && !r.erro && r.processo && r.fclm_id
+        && turnoDe[r.hc_id] && turnoDe[r.hc_id] !== String(lista.turno || '').toUpperCase());
+      if (candidatos.length) {
+        await pool(candidatos, async (r) => {
+          const evs = await loadEvents(r.fclm_id);
+          r.bipes_hoje = evs.length;
+        }, (d, n) => { hcMsg = `Contando os bipes de hoje de quem é de outro turno… ${d}/${n}`; mostrarStatus(); }, 2);
+      }
       const ok = await hcRequest('POST', '/api/fclm/verificacao', { fc: cfg.hcFc, turno: lista.turno, resultados });
       // O painel só mostra os AA/PIT; os de mapeamento serviram para casar o ID.
       verif = { turno: lista.turno, fonte: lista.turno_fonte, colabs, resultados: resultados.filter((r) => !r.mapeamento), semLogin: lista.sem_login || 0, at: new Date(),
