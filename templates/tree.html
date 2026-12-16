@@ -6,56 +6,62 @@
     <h2 class="page-title">Árvore Operacional</h2>
 </div>
 
-<div class="card" style="margin-bottom:16px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-            <label class="field-label" for="treeTurno" style="margin:0;">Turno</label>
-            <select id="treeTurno" style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);">
+<section class="card tv-painel" aria-label="Filtros da árvore">
+    <div class="tv-topo">
+        <label class="tv-turno">
+            <span>Turno</span>
+            <select id="treeTurno">
                 {% for t in turnos %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
             </select>
-        </div>
-        <input type="search" id="treeBusca" placeholder="Buscar por nome ou login..." autocomplete="off"
-               style="flex:1;min-width:200px;max-width:320px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);">
-        <div id="treeResumo" style="color:var(--muted);font-size:13px;"></div>
-        <button id="treeBtnLimpar" class="btn-clear">Limpar filtros</button>
+        </label>
+        <label class="tv-busca">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <input type="search" id="treeBusca" placeholder="Buscar por nome ou login" autocomplete="off" aria-label="Buscar por nome ou login">
+        </label>
+        <div id="treeResumo" class="tv-resumo" aria-live="polite"></div>
+        <button id="treeBtnLimpar" type="button" class="tv-limpar">Limpar filtros</button>
     </div>
 
-    <div class="filter-hint" style="margin-top:10px;">Segure <kbd>Ctrl</kbd> e clique para selecionar vários valores no mesmo filtro.</div>
-
-    <div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:10px;">
-        <div class="filter-group" style="min-width:220px;">
-            <label>Status</label>
-            <div id="treeFiltroStatus" class="filter-pills"></div>
+    <div class="tv-grupos">
+        <div class="tv-grupo">
+            <div class="tv-grupo-rotulo">Status</div>
+            <div id="treeFiltroStatus" class="tv-chips"></div>
         </div>
-        <div class="filter-group" style="min-width:220px;">
-            <label>Cargo</label>
-            <div id="treeFiltroCargo" class="filter-pills"></div>
+        <div class="tv-grupo">
+            <div class="tv-grupo-rotulo">Cargo</div>
+            <div id="treeFiltroCargo" class="tv-chips"></div>
         </div>
-        <div class="filter-group" style="flex:1;min-width:260px;">
-            <label>Setor</label>
-            <div id="treeFiltroSetor" class="filter-pills"></div>
+        <div class="tv-grupo">
+            <div class="tv-grupo-rotulo">Setor</div>
+            <div id="treeFiltroSetor" class="tv-chips"></div>
         </div>
     </div>
+    <p class="tv-dica"><kbd>Ctrl</kbd> + clique seleciona vários valores no mesmo filtro. O número em cada opção é quantas pessoas do turno ela tem.</p>
 
-    <p id="treeAviso" class="op-info" style="margin:10px 0 0;display:none;"></p>
-</div>
+    <p id="treeAviso" class="tv-aviso" style="display:none;"></p>
+</section>
 
-<div class="card fclm-card" style="margin-bottom:16px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <button type="button" id="fclmToggle" class="btn btn-sm">Auditoria FCLM: desligada</button>
-            <span id="fclmInfo" style="font-size:13px;color:var(--muted);">Cruza a presença ao vivo do FCLM (Tampermonkey) com o HC deste turno. Só auditoria: não altera nenhum status.</span>
+<section class="card tv-painel tv-audit" aria-labelledby="fclmTitulo">
+    <header class="tv-audit-topo">
+        <div class="tv-audit-titulo">
+            <h2 id="fclmTitulo">Auditoria FCLM</h2>
+            <button type="button" id="fclmToggle" class="tv-switch" role="switch" aria-checked="false">
+                <span class="tv-switch-trilho" aria-hidden="true"></span><span class="tv-switch-txt">Desligada</span>
+            </button>
         </div>
-        <div id="fclmFiltro" class="filter-pills" style="display:none;"></div>
-    </div>
-    <div id="fclmPainel" style="display:none;margin-top:12px;"></div>
-</div>
+        <div id="fclmFiltro" class="tv-segmento" role="group" aria-label="Mostrar na árvore" style="display:none;"></div>
+    </header>
+    <div id="fclmInfo" class="tv-audit-info">Cruza a presença ao vivo do FCLM (Tampermonkey) com o HC deste turno. Só auditoria: não altera nenhum status.</div>
+    <div id="fclmPainel" style="display:none;"></div>
+</section>
 
-<div id="treeRoot" class="tree-root-wrap">
-    <div class="tree-root-node">🌳 Árvore por Setor</div>
-    <div class="tree-spine"></div>
+<section id="treeRoot" class="tv-arvore" aria-labelledby="treeTitulo">
+    <header class="tv-arvore-topo">
+        <h2 id="treeTitulo">Árvore por setor</h2>
+        <div id="treeLegenda" class="tv-arvore-legenda"></div>
+    </header>
     <div id="treeBoard" class="tree-board"></div>
-</div>
+</section>
 
 <!-- Ficha do colaborador (clique no card) -->
 <div id="fichaModal" class="modal hidden" onclick="if (event.target === this) fecharFicha()">
@@ -135,59 +141,118 @@ function passaFiltroAuditoria(item) {
     if (filtroAuditoria === 'Presentes') return !!a.presente;
     return true;
 }
-function listaAuditoriaHtml(titulo, itens, linha) {
+// Uma lista da auditoria: título curto, explicação em cinza, e linhas com
+// quem (linha 1), o detalhe (linha 2) e a ação à direita.
+// tom: 'falta' | 'alerta' | '' (neutro) - só a bolinha do título leva cor.
+function listaAuditoriaHtml(chave, titulo, explicacao, itens, linha, tom, aberta) {
     if (!itens.length) return '';
-    return `<details class="fclm-lista"><summary>${titulo} <span class="tree-area-count">${itens.length}</span></summary>
+    return `<details class="tv-lista" id="fclmLista-${chave}"${aberta ? ' open' : ''}>
+        <summary><span class="tv-dot ${tom ? 'tv-dot-' + tom : ''}" aria-hidden="true"></span>
+            <span class="tv-lista-titulo">${titulo}</span><span class="tv-lista-qtd">${itens.length}</span>
+            <span class="tv-lista-exp">${explicacao}</span></summary>
         <ul>${itens.map(linha).join('')}</ul></details>`;
+}
+function linhaAuditoria(quem, detalhe, acoes) {
+    return `<li class="tv-linha"><div class="tv-linha-txt"><div class="tv-linha-quem">${quem}</div>`
+        + `<div class="tv-linha-det">${detalhe}</div></div>${acoes ? `<div class="tv-linha-acoes">${acoes}</div>` : ''}</li>`;
+}
+function abrirListaAuditoria(chave) {
+    const el = document.getElementById('fclmLista-' + chave);
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function renderizarSegmentoAuditoria() {
+    const filtro = document.getElementById('fclmFiltro');
+    const opcoes = [['', 'Todos'], ['Faltas', 'Faltas'], ['LS detectado', 'LS'], ['Presentes', 'Presentes']];
+    filtro.innerHTML = '<span class="tv-segmento-rotulo">Mostrar na árvore</span>' + opcoes.map(([v, txt]) =>
+        `<button type="button" data-v="${v}" aria-pressed="${filtroAuditoria === v}" class="${filtroAuditoria === v ? 'ativo' : ''}">${txt}</button>`).join('');
+    filtro.querySelectorAll('button').forEach(b => b.onclick = () => {
+        filtroAuditoria = b.dataset.v;
+        renderizarSegmentoAuditoria();
+        renderizarBoard();
+    });
 }
 function renderizarPainelAuditoria() {
     const painel = document.getElementById('fclmPainel');
     const filtro = document.getElementById('fclmFiltro');
     const info = document.getElementById('fclmInfo');
-    document.getElementById('fclmToggle').textContent = 'Auditoria FCLM: ' + (auditoriaLigada ? 'ligada' : 'desligada');
-    document.getElementById('fclmToggle').className = 'btn btn-sm' + (auditoriaLigada ? ' primary' : '');
+    const toggle = document.getElementById('fclmToggle');
+    toggle.setAttribute('aria-checked', auditoriaLigada ? 'true' : 'false');
+    toggle.querySelector('.tv-switch-txt').textContent = auditoriaLigada ? 'Ligada' : 'Desligada';
     if (!auditoriaLigada) { painel.style.display = 'none'; filtro.style.display = 'none'; return; }
     painel.style.display = '';
-    if (!auditoria) { painel.innerHTML = '<p style="color:var(--muted);margin:0;">Carregando retrato do FCLM...</p>'; return; }
+    if (!auditoria) { painel.innerHTML = '<p class="tv-vazio">Carregando retrato do FCLM...</p>'; return; }
     if (!auditoria.disponivel) {
         filtro.style.display = 'none';
-        painel.innerHTML = `<p style="margin:0;color:var(--muted);">Nenhum retrato do FCLM recebido para ${escFclm(auditoria.fc || 'esta FC')}. Abra o FCLM com o Tampermonkey, clique em Atualizar e envie ao HC.</p>`;
+        painel.innerHTML = `<p class="tv-vazio">Nenhum retrato do FCLM recebido para ${escFclm(auditoria.fc || 'esta FC')}. Abra o FCLM com o Tampermonkey, clique em Atualizar e envie ao HC.</p>`;
         return;
     }
     filtro.style.display = '';
-    renderPills('fclmFiltro', ['Faltas', 'LS detectado', 'Presentes'], filtroAuditoria ? [filtroAuditoria] : [], (nova) => {
-        filtroAuditoria = nova.length ? nova[nova.length - 1] : '';
-        renderizarPainelAuditoria();
-        renderizarBoard();
-    });
+    renderizarSegmentoAuditoria();
     const quando = new Date(auditoria.coletado_em);
     const velho = auditoria.idade_min > 30;
     const v = auditoria.verificacao;
-    info.innerHTML = `Retrato do FCLM de <strong>${quando.toLocaleString('pt-BR')}</strong> (há ${auditoria.idade_min} min${velho ? ' · <span style="color:#c40000;">desatualizado</span>' : ''}) · ${escFclm(auditoria.janela)}`
+    const dataHora = quando.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    info.innerHTML = `<div class="tv-info-linha">
+            <span class="tv-frescor ${velho ? 'velho' : ''}">${velho ? 'Desatualizado' : 'Atualizado'} · há ${auditoria.idade_min} min</span>
+            <span>Retrato de <strong>${dataHora}</strong></span><span class="tv-sep">·</span>
+            <span>${escFclm(auditoria.janela)}</span></div>`
         + (v
-            ? `<br>Verificação por login de ${escFclm(auditoria.turno)}: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.ids_fclm ? ` · ID do FCLM casado em ${v.ids_fclm} login(s)` : ''}${v.erros ? ` · ${v.erros} consulta(s) com erro (não contam como falta)` : ''}`
-            : `<br>Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas abaixo vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.`);
-    const pessoa = (p) => `<li>${linkFicha(p)} · ${escFclm(p.area)} · ${escFclm(p.turno)} · ${escFclm(p.status)}${p.fonte === 'login' ? ' · <em>confirmado pelo login</em>' : ' · <em>só pelo nome</em>'}${botoesAcaoAuditoria(p, 'falta')}</li>`;
+            ? `<div class="tv-info-linha">Login de ${escFclm(auditoria.turno)} verificado: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.ids_fclm ? `<span class="tv-sep">·</span>ID do FCLM casado em ${v.ids_fclm} login(s)` : ''}${v.erros ? `<span class="tv-sep">·</span><span class="tv-txt-alerta">${v.erros} consulta(s) com erro (não contam como falta)</span>` : ''}</div>`
+            : `<div class="tv-info-linha tv-txt-alerta">Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.</div>`);
+
+    const nFaltas = auditoria.faltas.length;
+    const nLs = auditoria.ls_detectados.length;
+    const nHe = (auditoria.he || []).length;
+    const nSemHc = auditoria.fclm_sem_hc.length;
+    // Célula de indicador: com lista, vira botão que abre a lista; zero fica cinza.
+    const kpi = (rotulo, valor, tom, lista, sub) => {
+        const cls = 'tv-kpi' + (valor > 0 && tom ? ' tv-kpi-' + tom : '') + (valor === 0 ? ' tv-kpi-zero' : '');
+        const corpo = `<span class="tv-kpi-rotulo">${rotulo}</span><strong>${valor}</strong>${sub ? `<span class="tv-kpi-sub">${sub}</span>` : ''}`;
+        return (lista && valor > 0)
+            ? `<button type="button" class="${cls}" onclick="abrirListaAuditoria('${lista}')" title="Ver a lista">${corpo}</button>`
+            : `<div class="${cls}">${corpo}</div>`;
+    };
+    const tagFonte = (p) => p.fonte === 'login'
+        ? '<span class="tv-fonte">confirmado pelo login</span>'
+        : '<span class="tv-fonte tv-fonte-nome">só pelo nome</span>';
+    const proc = (p) => [p.processo, p.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
+    const sep = '<span class="tv-sep">·</span>';
+
     painel.innerHTML = `
-        <div class="fclm-kpis">
-            <div><span>Presentes no FCLM</span><strong>${auditoria.total_fclm}</strong></div>
-            <div title="${auditoria.casados_por_login || 0} pelo login/ID · ${auditoria.casados_por_nome || 0} pelo nome"><span>Casados com o HC</span><strong>${auditoria.casados}</strong><span>${auditoria.casados_por_login || 0} login · ${auditoria.casados_por_nome || 0} nome</span></div>
-            <div><span>Faltas no turno</span><strong class="fclm-falta-num">${auditoria.faltas.length}</strong></div>
-            <div><span>LS detectado</span><strong class="fclm-ls-num">${auditoria.ls_detectados.length}</strong></div>
-            <div><span>HE (fora do turno)</span><strong class="fclm-ls-num">${(auditoria.he || []).length}</strong></div>
-            <div><span>No FCLM sem HC</span><strong>${auditoria.fclm_sem_hc.length}</strong></div>
+        <div class="tv-kpis">
+            ${kpi('Presentes no FCLM', auditoria.total_fclm, '', '', '')}
+            ${kpi('Casados com o HC', auditoria.casados, '', '', `${auditoria.casados_por_login || 0} pelo login · ${auditoria.casados_por_nome || 0} pelo nome`)}
+            ${kpi('Faltas no turno', nFaltas, 'falta', 'faltas', 'AA e PIT operacionais')}
+            ${kpi('LS detectado', nLs, 'alerta', 'ls', 'setor diferente do HC')}
+            ${kpi('HE fora do turno', nHe, 'alerta', 'he', 'outro turno trabalhando')}
+            ${kpi('No FCLM sem HC', nSemHc, '', 'semhc', 'sem cadastro')}
         </div>
-        ${listaAuditoriaHtml('Faltas no turno ' + escFclm(auditoria.turno) + ' (só AA e PIT operacionais)', auditoria.faltas, pessoa)}
-        ${listaAuditoriaHtml('LS detectado (setor do FCLM diferente da área do HC)', auditoria.ls_detectados,
-            p => `<li>${linkFicha(p)} · é de ${escFclm(p.area_origem)} · está em ${escFclm(p.area_fclm)} (${escFclm(p.processo)}${p.funcao ? ' ♦ ' + escFclm(p.funcao) : ''})${p.ls_registrado ? ' · LS já registrado no HC' : ''}${botoesAcaoAuditoria(p, 'ls')}</li>`)}
-        ${listaAuditoriaHtml('HE: de outro turno trabalhando fora da própria escala/horário', auditoria.he || [],
-            p => `<li>${linkFicha(p)} · ${escFclm(p.turno)} · <em>${escFclm(p.motivo_turno)}</em> · última atividade ${escFclm(p.hora_atividade)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}${botoesAcaoAuditoria(p, 'he')}</li>`)}
-        ${listaAuditoriaHtml('No próprio turno pela escala (terminando o turno anterior ou chegando)', auditoria.turno_anterior || [],
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · ${escFclm(p.login)} · ${escFclm(p.turno)} · ${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)}) · última atividade ${escFclm(p.hora_atividade)}</li>`)}
-        ${listaAuditoriaHtml('De outro turno sem horário configurado (ADM ou turno sem shift)', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
-            p => `<li><strong>${escFclm(p.nome_completo)}</strong> · HC: ${escFclm(p.turno)} · FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}</li>`)}
-        ${listaAuditoriaHtml(auditoria.casamento === 'login' ? 'Presentes no FCLM sem cadastro no HC (não casou nem pelo login nem pelo nome)' : 'Presentes no FCLM sem cadastro no HC (nome não casou: rode "Verificar turno" para validar por login)', auditoria.fclm_sem_hc,
-            p => `<li><strong>${escFclm(p.nome)}</strong> · ${escFclm(p.fclm_id)} · ${escFclm(p.setor)} · ${escFclm(p.processo)} · gestor ${escFclm(p.gestor)}</li>`)}`;
+        <div class="tv-listas">
+        ${listaAuditoriaHtml('faltas', 'Faltas no turno ' + escFclm(auditoria.turno), 'Só AA e PIT operacionais', auditoria.faltas,
+            p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, botoesAcaoAuditoria(p, 'falta')),
+            'falta', nFaltas > 0 && nFaltas <= 8)}
+        ${listaAuditoriaHtml('ls', 'LS detectado', 'O setor no FCLM é diferente da área no HC', auditoria.ls_detectados,
+            p => linhaAuditoria(linkFicha(p),
+                `É de <strong>${escFclm(p.area_origem)}</strong> → está em <strong>${escFclm(p.area_fclm)}</strong>${proc(p) ? sep + proc(p) : ''}${p.ls_registrado ? sep + '<span class="tv-ok">LS já registrado no HC</span>' : ''}`,
+                botoesAcaoAuditoria(p, 'ls')), 'alerta')}
+        ${listaAuditoriaHtml('he', 'HE fora do turno', 'De outro turno, trabalhando fora da própria escala ou horário', auditoria.he || [],
+            p => linhaAuditoria(linkFicha(p),
+                `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)}${sep}última atividade ${escFclm(p.hora_atividade)}${sep}FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}`,
+                botoesAcaoAuditoria(p, 'he')), 'alerta')}
+        ${listaAuditoriaHtml('proprio', 'No próprio turno pela escala', 'Terminando o turno anterior ou chegando', auditoria.turno_anterior || [],
+            p => linhaAuditoria(`<strong>${escFclm(p.nome_completo)}</strong>${p.login ? ' · ' + escFclm(p.login) : ''}`,
+                `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)})${sep}última atividade ${escFclm(p.hora_atividade)}`, ''), '')}
+        ${listaAuditoriaHtml('semshift', 'Outro turno sem horário', 'ADM ou turno sem shift configurado', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
+            p => linhaAuditoria(`<strong>${escFclm(p.nome_completo)}</strong>`,
+                `HC: ${escFclm(p.turno)}${sep}FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}`, ''), '')}
+        ${listaAuditoriaHtml('semhc', 'No FCLM sem cadastro no HC',
+            auditoria.casamento === 'login' ? 'Não casou nem pelo login nem pelo nome' : 'O nome não casou: rode "Verificar turno" para validar pelo login',
+            auditoria.fclm_sem_hc,
+            p => linhaAuditoria(`<strong>${escFclm(p.nome)}</strong>${p.fclm_id ? ' · ' + escFclm(p.fclm_id) : ''}`,
+                `${escFclm(p.setor)}${sep}${escFclm(p.processo)}${p.gestor ? sep + 'gestor ' + escFclm(p.gestor) : ''}`, ''), '')}
+        </div>`;
 }
 // Nome + login clicável: abre a ficha para validar antes de aplicar o status.
 function linkFicha(p) {
@@ -198,17 +263,17 @@ function botoesAcaoAuditoria(p, tipo) {
     const id = Number(p.id);
     if (tipo === 'falta') {
         if (p.status !== 'OPERACIONAL') return '';
-        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('Ausência', ${id})">Ausência</button>`
+        return `<span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('Ausência', ${id})">Ausência</button>`
             + `<button class="btn btn-sm" onclick="aplicarAuditoria('VTO', ${id})">VTO</button></span>`;
     }
     if (tipo === 'ls') {
         if (p.ls_registrado || !p.area_fclm) return '';
-        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('LS', ${id})">Aplicar LS → ${escFclm(p.area_fclm)}</button></span>`;
+        return `<span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('LS', ${id})">Aplicar LS → ${escFclm(p.area_fclm)}</button></span>`;
     }
     if (tipo === 'he') {
-        if (p.status === 'VTE') return ' · <em>VTE já aplicado</em>';
+        if (p.status === 'VTE') return '<span class="tv-ok">VTE já aplicado</span>';
         const destino = p.area_fclm || p.area || '';
-        return ` <span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('VTE', ${id})">Confirmar VTE → ${escFclm(destino)} · ${escFclm(auditoria.turno)}</button></span>`;
+        return `<span class="fclm-acoes"><button class="btn btn-sm" onclick="aplicarAuditoria('VTE', ${id})">Confirmar VTE → ${escFclm(destino)} · ${escFclm(auditoria.turno)}</button></span>`;
     }
     return '';
 }
@@ -469,13 +534,13 @@ function cardHtml(item, area) {
         ? `<button type="button" class="link-btn" onclick="treeRetornarLS(event, ${item.id})">Retornar agora</button>`
         : '';
     return `
-    <article class="tree-card" draggable="${podeArrastarEsteCard}" data-id="${item.id}" data-turno="${item.turno || ''}"
+    <article class="tree-card st-${badgeCls}" draggable="${podeArrastarEsteCard}" data-id="${item.id}" data-turno="${item.turno || ''}"
              onclick="abrirFicha(event, ${item.id})" title="Clique para abrir a ficha"
              ondragstart="treeDragStart(event, ${item.id}, '${(item.turno || '').replace(/'/g, "\\'")}', '${area.replace(/'/g, "\\'")}')"
              ondragend="treeDragEnd(event)">
         <div class="tree-card-top">
             <strong>${item.nome_completo}</strong>
-            <span class="badge ${badgeCls}">${item.status}</span>
+            ${item.status !== 'OPERACIONAL' ? `<span class="badge ${badgeCls}">${item.status}</span>` : ''}
         </div>
         <div class="tree-card-meta">${item.cargo_exibicao || ''}${item.login ? ' · ' + item.login : ''}</div>
         ${extras.length ? `<div class="tree-card-extras">${extras.join('')}</div>` : ''}
@@ -484,12 +549,26 @@ function cardHtml(item, area) {
     </article>`;
 }
 
+// Composição da coluna por status: barra fina + texto ("38 operacional · 2 LS").
+function composicaoHtml(itens) {
+    const cont = {};
+    itens.forEach(i => { cont[i.status] = (cont[i.status] || 0) + 1; });
+    const ordem = Object.entries(cont).sort((a, b) => (b[0] === 'OPERACIONAL') - (a[0] === 'OPERACIONAL') || b[1] - a[1]);
+    const total = itens.length || 1;
+    const barra = ordem.map(([st, n]) =>
+        `<span class="tv-comp-seg st-${STATUS_BADGE_CLASS[st] || 'outro'}" style="flex:${n}" title="${escFclm(st)}: ${n}"></span>`).join('');
+    const texto = ordem.map(([st, n]) => `${n} ${escFclm(st === 'OPERACIONAL' ? 'operacional' : st)}`).join(' · ');
+    return `<div class="tv-comp" aria-hidden="true">${barra}</div><div class="tv-comp-txt">${texto}</div>`;
+}
+
 function areaColHtml(area, itens) {
     return `
     <section class="tree-area-col" data-area="${area}"
              ondragover="treeAllowDrop(event)" ondragleave="treeDragLeave(event)" ondrop="treeDrop(event, '${area.replace(/'/g, "\\'")}')">
-        <div class="tree-area-stem"></div>
-        <h3 class="tree-area-title">${area} <span class="tree-area-count">${itens.length}</span></h3>
+        <header class="tree-area-head">
+            <h3 class="tree-area-title">${area}</h3><span class="tree-area-count">${itens.length}</span>
+            ${composicaoHtml(itens)}
+        </header>
         <div class="tree-area-cards">
             ${itens.map(item => cardHtml(item, area)).join('') || '<p class="tree-area-empty">—</p>'}
         </div>
@@ -497,14 +576,21 @@ function areaColHtml(area, itens) {
 }
 
 // ── Filtros (status + setor, multi-seleção com Ctrl+clique - mesmo padrão do Dashboard) ──
-function renderPills(containerId, valores, selecionados, aoMudar) {
+function renderPills(containerId, valores, selecionados, aoMudar, contagem) {
     const el = document.getElementById(containerId);
     el.innerHTML = '';
     valores.forEach(v => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'filter-pill' + (selecionados.includes(v) ? ' active' : '');
+        btn.className = 'tv-chip' + (selecionados.includes(v) ? ' active' : '');
+        btn.setAttribute('aria-pressed', selecionados.includes(v) ? 'true' : 'false');
         btn.textContent = v;
+        if (contagem && contagem[v] != null) {
+            const n = document.createElement('span');
+            n.className = 'tv-chip-n';
+            n.textContent = contagem[v];
+            btn.appendChild(n);
+        }
         btn.title = 'Ctrl+clique para selecionar vários';
         btn.onclick = (e) => {
             const multi = e.ctrlKey || e.metaKey;
@@ -528,9 +614,14 @@ function renderizarFiltrosERender() {
     const statusDisponiveis = [...new Set(todosItens.map(i => i.status))];
     const cargosDisponiveis = [...new Set(todosItens.map(i => i.cargo_exibicao).filter(Boolean))].sort();
     const setoresDisponiveis = Object.keys(dadosAreas);
-    renderPills('treeFiltroStatus', statusDisponiveis, filtroStatus, atualizarFiltroStatus);
-    renderPills('treeFiltroCargo', cargosDisponiveis, filtroCargo, atualizarFiltroCargo);
-    renderPills('treeFiltroSetor', setoresDisponiveis, filtroSetor, atualizarFiltroSetor);
+    const contar = (chave) => todosItens.reduce((acc, i) => { const k = chave(i); if (k) acc[k] = (acc[k] || 0) + 1; return acc; }, {});
+    const porSetor = {};
+    setoresDisponiveis.forEach(a => { porSetor[a] = (dadosAreas[a] || []).length; });
+    renderPills('treeFiltroStatus', statusDisponiveis, filtroStatus, atualizarFiltroStatus, contar(i => i.status));
+    renderPills('treeFiltroCargo', cargosDisponiveis, filtroCargo, atualizarFiltroCargo, contar(i => i.cargo_exibicao));
+    renderPills('treeFiltroSetor', setoresDisponiveis, filtroSetor, atualizarFiltroSetor, porSetor);
+    const algumFiltro = filtroStatus.length || filtroCargo.length || filtroSetor.length || treeBusca.value.trim();
+    treeBtnLimpar.disabled = !algumFiltro;
     renderizarBoard();
 }
 
@@ -557,12 +648,18 @@ function renderizarBoard() {
     colunas.forEach(([, itens]) => { totalExibido += itens.length; });
 
     const totalGeral = Object.values(dadosAreas).flat().length;
-    treeResumo.textContent = (totalExibido === totalGeral)
-        ? `${totalGeral} colaborador(es) na operação · ${colunas.length} setor(es) com gente`
-        : `${totalExibido} de ${totalGeral} colaborador(es) (filtro aplicado) · ${colunas.length} setor(es)`;
+    const filtrado = totalExibido !== totalGeral;
+    treeResumo.innerHTML = filtrado
+        ? `<strong>${totalExibido}</strong> de ${totalGeral} pessoas<span class="tv-sep">·</span>${colunas.length} setor(es)`
+        : `<strong>${totalGeral}</strong> pessoas no turno<span class="tv-sep">·</span>${colunas.length} setor(es)`;
+    treeBtnLimpar.disabled = !(filtroStatus.length || filtroCargo.length || filtroSetor.length || busca);
+    document.getElementById('treeLegenda').innerHTML =
+        `<span>${filtrado ? 'Mostrando ' + totalExibido + ' de ' + totalGeral : totalGeral + ' pessoas'} em ${colunas.length} setor(es)${filtroAuditoria ? ' · auditoria: ' + escFclm(filtroAuditoria.toLowerCase()) : ''}</span>`
+        + (podeMover ? '<span class="tv-sep">·</span><span>Arraste um card para outro setor para emprestar (LS)</span>' : '')
+        + '<span class="tv-sep">·</span><span>Clique no card para abrir a ficha</span>';
 
     if (!colunas.length) {
-        treeBoard.innerHTML = '<p style="color:var(--muted);padding:20px;">Ninguém encontrado com esses filtros.</p>';
+        treeBoard.innerHTML = '<p class="tv-vazio tv-vazio-board">Ninguém encontrado com esses filtros. <button type="button" class="link-btn" onclick="treeBtnLimpar.click()">Limpar filtros</button></p>';
         return;
     }
     treeBoard.innerHTML = colunas.map(([area, itens]) => areaColHtml(area, itens)).join('');
@@ -700,68 +797,145 @@ async function treeDrop(e, areaDestino) {
 </script>
 
 <style>
-.tree-root-wrap { display:flex; flex-direction:column; align-items:center; }
-.tree-root-node {
-    background: var(--primary); color: #fff; padding: 10px 26px; border-radius: 10px;
-    font-weight: bold; letter-spacing: .5px; box-shadow: 0 4px 14px rgba(10,76,120,.25);
-}
-.tree-spine { width: 2px; height: 26px; background: var(--border); }
+/* ── Árvore Operacional ──────────────────────────────────────────────
+   Marca do HC: azul var(--primary) #0a4c78. Cor só em dado e status;
+   superfícies separadas por 1px de borda, sem sombra em repouso. */
+.tv-painel { min-width: 0; max-width: 100%; box-sizing: border-box; margin-bottom: 16px; padding: 18px 20px; box-shadow: none; border: 1px solid #e3e8ef; border-radius: 10px; }
+.tv-sep { color: #b3bac4; margin: 0 6px; }
 
-.tree-board {
-    width: 100%;
-    display: flex;
-    gap: 22px;
-    overflow-x: auto;
-    padding: 10px 4px 20px;
-    position: relative;
-}
-.tree-board::before {
-    content: "";
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 2px;
-    background: var(--border);
-}
+/* Filtros: linha de controles + grupos em linhas (rótulo | opções) */
+.tv-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tv-turno { display: inline-flex; align-items: center; height: 36px; border: 1px solid #d1d8e2; border-radius: 8px; overflow: hidden; background: #fff; }
+.tv-turno span { padding: 0 10px; font-size: 13px; color: #5b6472; background: #f4f7fa; height: 100%; display: flex; align-items: center; border-right: 1px solid #d1d8e2; }
+.tv-turno select { border: 0; height: 100%; padding: 0 30px 0 10px; font-size: 14px; font-weight: 600; color: var(--primary); background-color: #fff; cursor: pointer; }
+.tv-turno select:focus { outline: none; }
+.tv-turno:focus-within, .tv-busca:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(10,76,120,.12); }
+.tv-busca { flex: 1 1 260px; max-width: 360px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border: 1px solid #d1d8e2; border-radius: 8px; background: #fff; color: #6b7280; }
+.tv-busca input { flex: 1; border: 0; outline: none; font-size: 14px; min-width: 0; background: transparent; padding: 0; }
+.tv-resumo { margin-left: auto; font-size: 13px; color: #5b6472; font-variant-numeric: tabular-nums; }
+.tv-resumo strong { color: #111827; font-size: 15px; }
+.tv-limpar { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #d1d8e2; background: #fff; color: #374151; font-size: 13px; cursor: pointer; transition: .15s; }
+.tv-limpar:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.tv-limpar:disabled { color: #9aa3ae; border-color: #e3e8ef; cursor: default; }
 
+.tv-grupos { margin-top: 14px; border-top: 1px solid #eef1f5; }
+.tv-grupo { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid #eef1f5; }
+.tv-grupo-rotulo { font-size: 13px; font-weight: 600; color: #374151; line-height: 28px; }
+.tv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tv-chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px; border: 1px solid #dde3ea; background: #fff;
+    color: #374151; font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s, color .15s; white-space: nowrap; }
+.tv-chip:hover { border-color: var(--primary); color: var(--primary); }
+.tv-chip:focus-visible, .tv-segmento button:focus-visible, .tv-switch:focus-visible, .tv-kpi:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tv-chip-n { font-size: 11px; color: #6b7280; font-variant-numeric: tabular-nums; }
+.tv-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tv-chip.active .tv-chip-n { color: rgba(255,255,255,.8); }
+.tv-dica { margin: 10px 0 0; font-size: 12px; color: #6b7280; }
+.tv-dica kbd { font: inherit; font-size: 11px; padding: 1px 5px; border: 1px solid #d1d8e2; border-bottom-width: 2px; border-radius: 4px; background: #fff; color: #374151; }
+.tv-aviso { margin: 10px 0 0; font-size: 13px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 12px; }
+
+/* Auditoria FCLM */
+.tv-audit-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tv-audit-titulo { display: flex; align-items: center; gap: 14px; }
+.tv-audit-titulo h2 { margin: 0; font-size: 17px; color: #111827; }
+.tv-switch { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px; cursor: pointer; font-size: 13px; color: #5b6472; }
+.tv-switch-trilho { width: 32px; height: 18px; border-radius: 999px; background: #cfd6df; position: relative; transition: background .15s; }
+.tv-switch-trilho::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.tv-switch[aria-checked="true"] .tv-switch-trilho { background: #2e7d32; }
+.tv-switch[aria-checked="true"] .tv-switch-trilho::after { transform: translateX(14px); }
+.tv-switch[aria-checked="true"] .tv-switch-txt { color: #1b5e20; font-weight: 600; }
+.tv-segmento { display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: #f1f4f8; border-radius: 8px; }
+.tv-segmento-rotulo { font-size: 12px; color: #5b6472; padding: 0 8px 0 6px; }
+.tv-segmento button { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #374151; font-size: 13px; cursor: pointer; }
+.tv-segmento button:hover { color: var(--primary); }
+.tv-segmento button.ativo { background: #fff; color: var(--primary); font-weight: 600; box-shadow: 0 0 0 1px #dde3ea; }
+.tv-audit-info { margin-top: 8px; font-size: 13px; color: #5b6472; line-height: 1.6; }
+.tv-info-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.tv-info-linha strong { color: #111827; }
+.tv-frescor { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #dcfae5; color: #04250e; margin-right: 4px; }
+.tv-frescor.velho { background: #ffedea; color: #831c1e; }
+.tv-txt-alerta { color: #92400e; }
+.tv-vazio { margin: 12px 0 0; color: #5b6472; font-size: 13px; }
+
+.tv-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 14px; border: 1px solid #e3e8ef; border-radius: 8px; overflow: hidden; }
+.tv-kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; background: #fff; border: 0; border-left: 1px solid #e3e8ef; text-align: left; font: inherit; min-width: 0; }
+.tv-kpi:first-child { border-left: 0; }
+button.tv-kpi { cursor: pointer; transition: background .15s; }
+button.tv-kpi:hover { background: #f6f9fc; }
+.tv-kpi-rotulo { font-size: 12px; color: #5b6472; }
+.tv-kpi strong { font-size: 24px; line-height: 1.15; color: #111827; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tv-kpi-sub { font-size: 12px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tv-kpi-zero strong { color: #9aa3ae; }
+.tv-kpi-falta strong { color: #c4242a; }
+.tv-kpi-alerta strong { color: #b45309; }
+
+.tv-listas { margin-top: 14px; }
+.tv-lista { border-top: 1px solid #eef1f5; }
+.tv-lista:last-child { border-bottom: 1px solid #eef1f5; }
+.tv-lista summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 11px 4px; cursor: pointer; }
+.tv-lista summary::-webkit-details-marker { display: none; }
+.tv-lista summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid #6b7280; border-bottom: 1.6px solid #6b7280; transform: rotate(-45deg); margin-left: auto; transition: transform .15s; flex: none; }
+.tv-lista[open] summary::after { transform: rotate(45deg); }
+.tv-lista summary:hover .tv-lista-titulo { color: var(--primary); }
+.tv-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa3ae; flex: none; }
+.tv-dot-falta { background: #c4242a; }
+.tv-dot-alerta { background: #d97706; }
+.tv-lista-titulo { font-size: 14px; font-weight: 600; color: #111827; }
+.tv-lista-qtd { font-size: 12px; font-weight: 600; color: #374151; background: #eef1f5; border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+.tv-lista-exp { font-size: 13px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tv-lista ul { list-style: none; margin: 0 0 10px; padding: 0 0 0 18px; max-height: 320px; overflow: auto; }
+.tv-linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 4px; border-top: 1px solid #f3f5f8; }
+.tv-linha:first-child { border-top: 0; }
+.tv-linha-txt { min-width: 0; }
+.tv-linha-quem { font-size: 14px; color: #111827; }
+.tv-linha-det { margin-top: 2px; font-size: 13px; color: #5b6472; }
+.tv-linha-det strong { color: #374151; font-weight: 600; }
+.tv-linha-acoes { flex: none; display: flex; gap: 6px; align-items: center; }
+.tv-fonte { font-size: 12px; color: #1b5e20; }
+.tv-fonte-nome { color: #92400e; }
+.tv-ok { font-size: 12px; color: #1b5e20; }
+.fclm-link { color: inherit; text-decoration: none; }
+.fclm-link:hover strong { color: var(--primary); text-decoration: underline; }
+.fclm-acoes { display: inline-flex; gap: 6px; }
+.fclm-acoes .btn { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; background: #fff; color: var(--primary); border: 1px solid #c9d4e0; }
+.fclm-acoes .btn:hover { border-color: var(--primary); background: #f3f7fb; }
+
+/* Árvore: colunas por setor */
+.tv-arvore { margin-top: 8px; }
+.tv-arvore-topo { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.tv-arvore-topo h2 { margin: 0; font-size: 17px; color: #111827; }
+.tv-arvore-legenda { font-size: 13px; color: #6b7280; display: flex; flex-wrap: wrap; }
+.tv-vazio-board { padding: 28px 4px; }
+
+.tree-board { width: 100%; display: flex; gap: 14px; overflow-x: auto; padding: 0 0 16px; align-items: flex-start; }
 .tree-area-col {
-    min-width: 260px;
-    max-width: 280px;
-    flex: 0 0 auto;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    padding-top: 18px;
-    border-radius: 12px;
-    transition: .15s;
+    width: 272px; flex: 0 0 272px; display: flex; flex-direction: column;
+    background: #f3f6f9; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px; transition: background .15s, border-color .15s;
 }
-.tree-area-stem { width: 2px; height: 18px; background: var(--border); align-self: center; margin-bottom: 8px; }
-.tree-area-title {
-    margin: 0 0 12px; text-align: center; color: var(--primary); font-size: 14px;
-    font-weight: bold; letter-spacing: .5px; text-transform: uppercase;
-    padding-bottom: 8px; border-bottom: 2px solid var(--primary);
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-}
-.tree-area-count {
-    background: var(--primary); color: #fff; font-size: 11px; font-weight: bold;
-    border-radius: 999px; padding: 1px 8px;
-}
-.tree-area-cards { display: flex; flex-direction: column; gap: 10px; min-height: 60px; }
+.tree-area-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; margin-bottom: 12px; }
+.tree-area-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-area-count { font-size: 14px; font-weight: 600; color: #111827; font-variant-numeric: tabular-nums; }
+.tv-comp { grid-column: 1 / -1; display: flex; gap: 2px; height: 4px; border-radius: 999px; overflow: hidden; background: #e3e8ef; margin-top: 4px; }
+.tv-comp-seg { height: 100%; background: #9aa3ae; }
+.tv-comp-txt { grid-column: 1 / -1; font-size: 12px; color: #5b6472; }
+.st-operacional.tv-comp-seg { background: #4c9a5a; }
+.st-ls.tv-comp-seg { background: #7c5cc4; }
+.st-ausencia.tv-comp-seg { background: #94a3b8; }
+.st-treinamento.tv-comp-seg { background: #14968a; }
+.tree-area-cards { display: flex; flex-direction: column; gap: 8px; min-height: 48px; }
 .tree-area-empty { text-align: center; color: var(--muted); font-size: 12px; padding: 14px 0; }
-
-.tree-area-col.dragover {
-    background: #eaf2f8;
-    outline: 2px dashed var(--primary);
-    outline-offset: -2px;
-}
+.tree-area-col.dragover { background: #e8f1f8; border-color: var(--primary); border-style: dashed; }
 
 .tree-card {
-    background: #fff; border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px 12px; box-shadow: 0 1px 4px rgba(0,0,0,.05); cursor: grab;
-    transition: .15s;
+    position: relative; background: #fff; border: 1px solid #e3e8ef; border-radius: 8px;
+    padding: 10px 12px 10px 14px; cursor: pointer; transition: border-color .15s, transform .15s;
 }
-.tree-card:hover { transform: translateY(-2px); box-shadow: 0 4px 10px rgba(0,0,0,.10); border-color: var(--primary); }
-.tree-card[draggable="false"] { cursor: default; opacity: .92; }
-.tree-card { cursor: pointer; }
+.tree-card::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: transparent; }
+.tree-card.st-ls::before { background: #7c5cc4; }
+.tree-card.st-ausencia::before { background: #94a3b8; }
+.tree-card.st-treinamento::before { background: #14968a; }
+.tree-card:hover { border-color: var(--primary); }
+.tree-card[draggable="true"] { cursor: grab; }
+.tree-card[draggable="true"]:active { cursor: grabbing; }
 .ficha-box { position: relative; width: min(880px, 94vw); max-height: 90vh; overflow: auto; padding: 22px 24px; }
 .ficha-fechar { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); }
 .ficha-topo { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; padding-right: 24px; }
@@ -787,38 +961,45 @@ async function treeDrop(e, areaDestino) {
 .ficha-muted { color: var(--muted); font-size: 13px; margin: 0; }
 @media (max-width: 600px) { .ficha-kv { grid-template-columns: 1fr; } .ficha-kv > div:nth-child(odd) { margin-top: 6px; } .ficha-box { padding: 18px 16px; } }
 .tree-card.dragging { opacity: .4; }
-.tree-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.tree-card-top strong { font-size: 13px; color: var(--primary); }
-.tree-card-meta { font-size: 12px; color: var(--muted); }
-.tree-card-extras { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
-.tree-card-tag {
-    font-size: 11px; color: var(--muted); background: var(--bg-alt, #f3f6f9);
-    border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
-}
-.tree-card-actions { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.tree-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.tree-card-top strong { font-size: 13px; line-height: 1.35; color: #111827; font-weight: 600; }
+.tree-card-top .badge { flex: none; font-size: 11px; }
+.tree-card-meta { margin-top: 2px; font-size: 12px; color: #5b6472; }
+.tree-card-extras { margin-top: 8px; display: flex; gap: 4px; flex-wrap: wrap; }
+.tree-card-tag { font-size: 11px; color: #4b5563; background: #f1f4f8; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.tree-card-actions { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef1f5; }
 .tree-card-actions .link-btn { font-size: 12px; }
 
-.fclm-linha { margin-top: 6px; font-size: 11px; color: var(--muted); }
-.fclm-falta { color: #b3261e; font-weight: bold; }
-.fclm-ls { color: #b45309; font-weight: bold; }
-.fclm-tag-falta { color: #b3261e; border-color: #f2b8b5; background: #fdecea; }
-.fclm-tag-ls { color: #b45309; border-color: #f6c97f; background: #fff4e0; }
-.fclm-kpis { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.fclm-kpis div { border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; min-width: 130px; }
-.fclm-kpis span { display: block; font-size: 12px; color: var(--muted); }
-.fclm-kpis strong { font-size: 20px; color: var(--primary); }
-.fclm-kpis .fclm-falta-num { color: #b3261e; }
-.fclm-kpis .fclm-ls-num { color: #b45309; }
-.fclm-lista { border-top: 1px solid var(--border); padding: 8px 0; }
-.fclm-lista summary { cursor: pointer; font-weight: bold; color: var(--primary); display: flex; align-items: center; gap: 6px; }
-.fclm-lista ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; max-height: 260px; overflow: auto; }
-.fclm-lista li { margin: 3px 0; }
-.fclm-link { color: inherit; text-decoration: underline dotted; }
-.fclm-acoes { display: inline-flex; gap: 4px; margin-left: 6px; }
-.fclm-acoes .btn { padding: 1px 8px; font-size: 12px; }
+.fclm-linha { margin-top: 6px; font-size: 12px; color: #5b6472; line-height: 1.4; }
+.fclm-falta { color: #b3261e; font-weight: 600; }
+.fclm-ls { color: #b45309; font-weight: 600; }
+.fclm-tag-falta { color: #831c1e; background: #ffedea; }
+.fclm-tag-ls { color: #92400e; background: #fff4e0; }
 
+@media (max-width: 1100px) {
+    .tv-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tv-kpi:nth-child(4) { border-left: 0; }
+    .tv-kpi:nth-child(n+4) { border-top: 1px solid #e3e8ef; }
+}
 @media (max-width: 700px) {
-    .tree-area-col { min-width: 220px; }
+    .tv-painel { padding: 14px; }
+    .tv-resumo { margin-left: 0; width: 100%; }
+    .tv-busca { max-width: none; }
+    .tv-grupo { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .tv-audit-topo, .tv-segmento { width: 100%; }
+    .tv-segmento-rotulo { display: none; }
+    .tv-segmento button { flex: 1; padding: 0 6px; }
+    .tv-turno, .tv-busca { width: 100%; flex-basis: 100%; }
+    .tv-turno select { flex: 1; }
+    .tv-grupo-rotulo { line-height: 1.2; }
+    .tv-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+    .tv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tv-kpi { border-left: 1px solid #e3e8ef !important; border-top: 1px solid #e3e8ef; }
+    .tv-kpi:nth-child(odd) { border-left: 0 !important; }
+    .tv-kpi:nth-child(-n+2) { border-top: 0; }
+    .tv-lista-exp { display: none; }
+    .tv-linha { flex-direction: column; align-items: flex-start; }
+    .tree-area-col { width: 240px; flex-basis: 240px; }
 }
 </style>
 {% endblock %}
