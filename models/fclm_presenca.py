@@ -487,3 +487,120 @@ def _resumo_hc(c):
         "status": c.status,
         "cargo": c.cargo or "",
     }
+
+
+# ── Indicadores do Dashboard (dados validados do Tree) ─────────────────────
+STATUS_ESCALADOS = ("OPERACIONAL", "LS", "Ausência", "Ausencia", "VTO")
+
+
+def _eh_pit(cargo):
+    return (cargo or "").strip().upper().startswith("PIT")
+
+
+def indicadores_presenca(colaboradores, auditoria, turno):
+    """Presença do turno a partir da auditoria FCLM do Tree (auditar_presenca).
+
+    Escalados no turno = AA/PIT do turno com status OPERACIONAL, LS, Ausência ou
+    VTO. Cada um conta no SETOR DE ORIGEM (quem está em LS conta no setor de onde
+    saiu). Presente = visto no FCLM; falta confirmada = status Ausência ou falta
+    confirmada pelo login; a confirmar = falta só pelo nome (ou LS não visto).
+    VTO é folga combinada: fica fora da conta do attendance.
+    HE confirmado = status VTE (ou VTE agendado) no turno. LS emprestado = status
+    LS no turno, pelo setor de destino.
+    """
+    turno = (turno or "").strip().upper()
+    por_id = auditoria.get("por_id") or {}
+    faltas_login = {f["id"] for f in auditoria.get("faltas") or [] if f.get("fonte") == "login"}
+
+    setores = {}
+
+    def setor(nome):
+        nome = nome or "Sem setor"
+        return setores.setdefault(nome, {
+            "setor": nome, "escalados": 0, "presentes": 0, "faltas": 0, "a_confirmar": 0, "vto": 0,
+            "aa_presentes": 0, "pit_presentes": 0, "ls_saiu": 0, "ls_entrou": 0, "he": 0,
+        })
+
+    presentes = {"AA": 0, "PIT": 0}
+    faltas_lista, a_confirmar_lista, he_lista, ls_lista = [], [], [], []
+    for c in colaboradores:
+        if (c.cargo or "").strip().upper() not in CARGOS_AUDITADOS:
+            continue
+        if (c.turno or "").strip().upper() != turno:
+            continue
+        resumo = _resumo_hc(c)
+        cargo = "PIT" if _eh_pit(c.cargo) else "AA"
+        visto = bool((por_id.get(c.id) or {}).get("presente"))
+
+        if c.status == "VTE" or getattr(c, "status_agendado", None) == "VTE":
+            s = setor(c.area)
+            s["he"] += 1
+            he_lista.append({**resumo, "cargo_grupo": cargo, "visto": visto,
+                             "agendado": c.status != "VTE",
+                             "area_origem": c.vte_area_origem or "", "turno_origem": c.vte_turno_origem or ""})
+            continue
+        if c.status not in STATUS_ESCALADOS:
+            continue
+
+        origem = (c.ls_area_origem or c.area) if c.status == "LS" else c.area
+        s = setor(origem)
+        if c.status == "VTO":
+            s["vto"] += 1
+            continue
+        s["escalados"] += 1
+        if c.status == "LS":
+            s["ls_saiu"] += 1
+            setor(c.area)["ls_entrou"] += 1
+            ls_lista.append({**resumo, "cargo_grupo": cargo, "visto": visto, "area_origem": origem or ""})
+        if c.status in ("Ausência", "Ausencia"):
+            s["faltas"] += 1
+            faltas_lista.append({**resumo, "motivo": "Ausência aplicada"})
+        elif visto:
+            s["presentes"] += 1
+            s["aa_presentes" if cargo == "AA" else "pit_presentes"] += 1
+            presentes[cargo] += 1
+        elif c.id in faltas_login:
+            s["faltas"] += 1
+            faltas_lista.append({**resumo, "motivo": "sem atividade no login"})
+        else:
+            s["a_confirmar"] += 1
+            a_confirmar_lista.append({**resumo, "motivo": "LS não visto no FCLM" if c.status == "LS" else "só pelo nome"})
+
+    def pct(p, e):
+        return round(p * 100.0 / e, 1) if e else None
+
+    linhas = []
+    for s in setores.values():
+        s["attendance"] = pct(s["presentes"], s["escalados"])
+        # Quem está trabalhando no setor agora: os do setor que ficaram, mais quem
+        # veio de LS e de HE.
+        s["efetivo"] = s["presentes"] - s["ls_saiu"] + s["ls_entrou"] + s["he"]
+        linhas.append(s)
+    linhas.sort(key=lambda s: (-s["escalados"], s["setor"]))
+
+    tot = {k: sum(s[k] for s in linhas) for k in ("escalados", "presentes", "faltas", "a_confirmar", "vto", "he")}
+    ls_por_destino = {}
+    for item in ls_lista:
+        d = ls_por_destino.setdefault(item["area"] or "Sem setor", {"setor": item["area"] or "Sem setor", "total": 0, "origens": {}})
+        d["total"] += 1
+        d["origens"][item["area_origem"] or "Sem setor"] = d["origens"].get(item["area_origem"] or "Sem setor", 0) + 1
+    he_por_setor = {}
+    for item in he_lista:
+        he_por_setor[item["area"] or "Sem setor"] = he_por_setor.get(item["area"] or "Sem setor", 0) + 1
+
+    return {
+        "turno": turno,
+        "turno_total": {**tot, "attendance": pct(tot["presentes"], tot["escalados"]),
+                        "attendance_confirmado": pct(tot["escalados"] - tot["faltas"], tot["escalados"])},
+        "presentes": {**presentes, "total": presentes["AA"] + presentes["PIT"],
+                      "he_aa": sum(1 for h in he_lista if h["cargo_grupo"] == "AA" and not h["agendado"]),
+                      "he_pit": sum(1 for h in he_lista if h["cargo_grupo"] == "PIT" and not h["agendado"])},
+        "setores": linhas,
+        "he": {"total": len(he_lista), "por_setor": dict(sorted(he_por_setor.items(), key=lambda x: -x[1])),
+               "lista": sorted(he_lista, key=lambda h: (h["area"], h["nome_completo"]))},
+        "ls": {"total": len(ls_lista),
+               "por_destino": sorted(ls_por_destino.values(), key=lambda d: -d["total"]),
+               "lista": sorted(ls_lista, key=lambda h: (h["area"], h["nome_completo"]))},
+        "faltas": sorted(faltas_lista, key=lambda h: (h["area"], h["nome_completo"])),
+        "a_confirmar": sorted(a_confirmar_lista, key=lambda h: (h["area"], h["nome_completo"])),
+    }

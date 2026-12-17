@@ -20,6 +20,7 @@ from models.fclm_presenca import (
     FCLMPresencaSnapshot,
     FCLMVerificacaoTurno,
     auditar_presenca,
+    indicadores_presenca,
     turno_mais_presente,
 )
 from models.hc_gig2 import HCGig2
@@ -383,4 +384,73 @@ def auditoria_fclm_tree():
         "casamento": resultado["casamento"],
         "casados_por_login": resultado["casados_por_login"],
         "casados_por_nome": resultado["casados_por_nome"],
+    })
+
+
+def _turno_padrao_dashboard(fc):
+    """Turno que o Dashboard abre: o da verificação por login mais recente (até
+    VERIFICACAO_VALIDA_HORAS) ou o com mais presentes no último retrato."""
+    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
+    verif = (
+        FCLMVerificacaoTurno.query.filter_by(fc=fc)
+        .filter(FCLMVerificacaoTurno.coletado_em >= limite)
+        .order_by(FCLMVerificacaoTurno.coletado_em.desc(), FCLMVerificacaoTurno.id.desc())
+        .first()
+    )
+    if verif is not None and verif.turno in TURNOS_OPERACIONAIS:
+        return verif.turno
+    snap = (
+        FCLMPresencaSnapshot.query.filter_by(fc=fc)
+        .filter(FCLMPresencaSnapshot.coletado_em >= limite)
+        .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
+        .first()
+    )
+    if snap is not None:
+        turno = turno_mais_presente(HCGig2.query.filter(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)).all(), snap.pessoas())
+        if turno in TURNOS_OPERACIONAIS:
+            return turno
+    return TURNOS_OPERACIONAIS[0]
+
+
+@fclm_bp.route("/api/hc/dashboard/presenca", methods=["GET"])
+@login_required
+def dashboard_presenca():
+    """Indicadores de presença do turno para o Dashboard, com os mesmos dados
+    validados da auditoria FCLM do Tree (retrato + verificação por login + os
+    status aplicados: Ausência, VTE, LS, VTO). Só leitura."""
+    if not (getattr(current_user, "can_dashboard", False) or getattr(current_user, "can_lc_tree", False)):
+        return jsonify({"erro": "Acesso negado."}), 403
+    fc = get_current_fc()
+    turno = (request.args.get("turno") or "").strip().upper()
+    if turno not in TURNOS_OPERACIONAIS:
+        turno = _turno_padrao_dashboard(fc)
+
+    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
+    snap = (
+        FCLMPresencaSnapshot.query.filter_by(fc=fc)
+        .filter(FCLMPresencaSnapshot.coletado_em >= limite)
+        .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
+        .first()
+    )
+    verif = _ultima_verificacao(fc, turno)
+    base = {"fc": fc, "turno": turno, "turnos": TURNOS_OPERACIONAIS}
+    if snap is None and verif is None:
+        return jsonify({**base, "disponivel": False})
+
+    colaboradores = HCGig2.query.filter(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)).all()
+    auditoria = auditar_presenca(
+        colaboradores, snap.pessoas() if snap else [], turno,
+        verificacao=verif.resultados() if verif else None,
+        horarios=_horarios_turnos(),
+        momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
+        momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
+    )
+    ind = indicadores_presenca(colaboradores, auditoria, turno)
+    return jsonify({
+        **base, **ind,
+        "disponivel": True,
+        "retrato_em": snap.coletado_em.strftime("%Y-%m-%dT%H:%M:%SZ") if snap else None,
+        "retrato_idade_min": _idade_min(snap.coletado_em) if snap else None,
+        "verificacao_em": verif.coletado_em.strftime("%Y-%m-%dT%H:%M:%SZ") if verif else None,
+        "verificacao_idade_min": _idade_min(verif.coletado_em) if verif else None,
     })

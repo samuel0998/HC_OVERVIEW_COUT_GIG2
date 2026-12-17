@@ -2,170 +2,313 @@
 {% block title %}HC Overview | Dashboard{% endblock %}
 {% block content %}
 
-<div class="dash-layout">
+<div class="db">
 
-  <!-- FILTROS LATERAIS -->
-  <aside class="dash-filters">
-    <div class="filter-header">
-      <span>Filtros</span>
-      <button id="btnLimparFiltros" class="btn-clear">Limpar</button>
+  <header class="db-cabecalho">
+    <div class="db-titulo">
+      <h1>Dashboard HC</h1>
+      <p id="dbAchado" class="db-achado" aria-live="polite">Carregando a presença do turno…</p>
     </div>
-    <div class="filter-hint">Segure <kbd>Ctrl</kbd> e clique para selecionar vários valores no mesmo filtro.</div>
-
-    <div class="filter-group">
-      <label>Área</label>
-      <div id="filterArea" class="filter-pills"></div>
+    <div class="db-controles">
+      <div id="dbTurnos" class="db-segmento" role="group" aria-label="Turno da presença"></div>
+      {% if current_user.can_lc_tree %}<a href="{{ url_for('hc.tree_page') }}" class="db-botao">Confirmar no Tree</a>{% endif %}
     </div>
+  </header>
 
-    <div class="filter-group">
-      <label>Turno</label>
-      <div id="filterTurno" class="filter-pills"></div>
-    </div>
+  <!-- ── PRESENÇA DO TURNO (dados validados do Tree) ───────────────── -->
+  <section class="db-painel" aria-labelledby="dbPresencaTitulo">
+    <header class="db-painel-topo">
+      <h2 id="dbPresencaTitulo">Presença do turno</h2>
+      <span id="dbFonte" class="db-fonte"></span>
+    </header>
 
-    <div class="filter-group">
-      <label>Status</label>
-      <div id="filterStatus" class="filter-pills"></div>
-    </div>
-
-    <div class="filter-group">
-      <label>Cargo</label>
-      <div id="filterCargo" class="filter-pills"></div>
+    <div id="dbPresencaVazia" class="db-vazio" hidden>
+      <strong>Sem dados do FCLM para este turno.</strong>
+      <span>Rode o script do FCLM (Tampermonkey) e a verificação por login. A presença aparece aqui com os mesmos números da Auditoria do Tree.</span>
     </div>
 
-    <div class="filter-group">
-      <label>Agência</label>
-      <div id="filterAgencia" class="filter-pills"></div>
-    </div>
-
-  </aside>
-
-  <!-- CONTEÚDO PRINCIPAL -->
-  <div class="dash-main">
-
-    <!-- CARDS -->
-    <div class="cards-grid">
-      <div class="stat-card card-blue">
-        <span>HC TOTAL</span>
-        <strong id="hcTotal">0</strong>
+    <div id="dbPresenca">
+      <div class="db-resumo">
+        <div class="db-att">
+          <span class="db-rotulo">Attendance do turno</span>
+          <strong id="dbAttTurno" class="db-att-valor">–</strong>
+          <div class="db-barra" aria-hidden="true"><span id="dbAttBarra"></span></div>
+          <p id="dbAttDetalhe" class="db-att-detalhe"></p>
+        </div>
+        <dl class="db-ledger">
+          <div><dt>AA presentes</dt><dd id="dbAA">–</dd><span id="dbAASub" class="db-sub"></span></div>
+          <div><dt>PIT presentes</dt><dd id="dbPIT">–</dd><span id="dbPITSub" class="db-sub"></span></div>
+          <div><dt>HE confirmado</dt><dd id="dbHE">–</dd><span class="db-sub">VTE aplicado no turno</span></div>
+          <div><dt>LS emprestados</dt><dd id="dbLS">–</dd><span class="db-sub">para outro setor</span></div>
+        </dl>
       </div>
-      <div class="stat-card card-green">
-        <span>HC OPERACIONAL</span>
-        <strong id="hcOperacional">0</strong>
-      </div>
-      <div class="stat-card card-orange">
-        <span>% OUTBOUND</span>
-        <strong id="pctOutbound">0%</strong>
-      </div>
-      <div class="stat-card card-teal">
-        <span>% INBOUND</span>
-        <strong id="pctInbound">0%</strong>
-      </div>
-      <div class="stat-card card-purple">
-        <span>% ICQA</span>
-        <strong id="pctIcqa">0%</strong>
-      </div>
-    </div>
 
-    <!-- GRÁFICOS LINHA 1 -->
-    <div class="dashboard-grid">
-      <section class="card chart-card">
-        <h2>HC por Área</h2>
-        <canvas id="chartArea"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>Associados e PIT's</h2>
-        <canvas id="chartAssociados"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>HC por Cargo</h2>
-        <canvas id="chartCargo"></canvas>
-      </section>
-    </div>
+      <div class="db-grade">
+        <div class="db-bloco db-bloco-largo">
+          <h3>Attendance por setor</h3>
+          <div class="db-tabela-rolagem">
+            <table class="db-tabela">
+              <thead>
+                <tr>
+                  <th scope="col">Setor</th>
+                  <th scope="col" class="num">Escalados</th>
+                  <th scope="col" class="num">Presentes</th>
+                  <th scope="col" class="num">Faltas</th>
+                  <th scope="col" class="num">A confirmar</th>
+                  <th scope="col" class="db-col-att">Attendance</th>
+                  <th scope="col" class="num" title="Presentes do setor, menos quem saiu de LS, mais quem chegou de LS e HE">No setor agora</th>
+                </tr>
+              </thead>
+              <tbody id="dbSetores"></tbody>
+              <tfoot id="dbSetoresTotal"></tfoot>
+            </table>
+          </div>
+          <div class="db-listas">
+            <details id="dbFaltasBox" class="db-lista">
+              <summary>Faltas confirmadas <span id="dbFaltasN" class="db-n"></span></summary>
+              <ul id="dbFaltasLista"></ul>
+            </details>
+            <details id="dbConfirmarBox" class="db-lista">
+              <summary>A confirmar no Tree <span id="dbConfirmarN" class="db-n"></span></summary>
+              <ul id="dbConfirmarLista"></ul>
+            </details>
+          </div>
+        </div>
 
-    <!-- GRÁFICOS LINHA 2 -->
-    <div class="dashboard-grid" style="margin-top:16px">
-      <section class="card chart-card">
-        <h2>HC por Turno</h2>
-        <canvas id="chartTurno"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>Status</h2>
-        <canvas id="chartStatus"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>HC Operacional por Turno</h2>
-        <canvas id="chartOperacionalTurno"></canvas>
-      </section>
-    </div>
-
-    <div class="section-title">LC Atual</div>
-
-    <div class="cards-grid lc-cards-grid">
-      <div class="stat-card card-blue">
-        <span>LC REGISTROS</span>
-        <strong id="lcTotalRegistros">0</strong>
-      </div>
-      <div class="stat-card card-green">
-        <span>PESSOAS COM LC</span>
-        <strong id="lcPessoas">0</strong>
-      </div>
-      <div class="stat-card card-orange">
-        <span>PROCESSOS LC</span>
-        <strong id="lcProcessos">0</strong>
-      </div>
-      <div class="stat-card card-purple">
-        <span>AA SEM LC</span>
-        <strong id="lcSemHc">0</strong>
+        <div class="db-coluna">
+          <div class="db-bloco">
+            <h3>LS emprestado por setor</h3>
+            <ul id="dbLSSetores" class="db-barras"></ul>
+          </div>
+          <div class="db-bloco">
+            <h3>HE confirmado</h3>
+            <ul id="dbHESetores" class="db-barras"></ul>
+            <details class="db-lista db-lista-compacta">
+              <summary>Quem está em HE <span id="dbHEN" class="db-n"></span></summary>
+              <ul id="dbHELista"></ul>
+            </details>
+          </div>
+        </div>
       </div>
     </div>
+  </section>
 
-    <div class="dashboard-grid">
-      <section class="card chart-card chart-card-large">
-        <h2>LC por Processo</h2>
-        <canvas id="chartLCProcesso"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>LC por Level</h2>
-        <canvas id="chartLCLevel"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>LC por Turno</h2>
-        <canvas id="chartLCTurno"></canvas>
-      </section>
+  <!-- ── QUADRO DO HC ─────────────────────────────────────────────── -->
+  <section class="db-painel" aria-labelledby="dbQuadroTitulo">
+    <header class="db-painel-topo">
+      <h2 id="dbQuadroTitulo">Quadro do HC</h2>
+      <button id="btnLimparFiltros" type="button" class="db-limpar">Limpar filtros</button>
+    </header>
+
+    <div class="db-filtros">
+      <div class="db-filtro"><span class="db-filtro-rotulo">Área</span><div id="filterArea" class="db-chips"></div></div>
+      <div class="db-filtro"><span class="db-filtro-rotulo">Turno</span><div id="filterTurno" class="db-chips"></div></div>
+      <div class="db-filtro"><span class="db-filtro-rotulo">Status</span><div id="filterStatus" class="db-chips"></div></div>
+      <div class="db-filtro"><span class="db-filtro-rotulo">Cargo</span><div id="filterCargo" class="db-chips"></div></div>
+      <div class="db-filtro"><span class="db-filtro-rotulo">Agência</span><div id="filterAgencia" class="db-chips"></div></div>
+      <p class="db-dica"><kbd>Ctrl</kbd> + clique seleciona vários valores no mesmo filtro. Clique numa barra para abrir a lista.</p>
     </div>
 
-    <div class="dashboard-grid" style="margin-top:16px">
-      <section class="card chart-card">
-        <h2>LC por Area</h2>
-        <canvas id="chartLCArea"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>LC por Cargo</h2>
-        <canvas id="chartLCCargo"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>LC por Status HC</h2>
-        <canvas id="chartLCStatus"></canvas>
-      </section>
-    </div>
+    <dl class="db-ledger db-ledger-5">
+      <div><dt>HC total</dt><dd id="hcTotal">0</dd></div>
+      <div><dt>HC operacional</dt><dd id="hcOperacional">0</dd></div>
+      <div><dt>Outbound</dt><dd id="pctOutbound">0%</dd></div>
+      <div><dt>Inbound</dt><dd id="pctInbound">0%</dd></div>
+      <div><dt>ICQA</dt><dd id="pctIcqa">0%</dd></div>
+    </dl>
 
-    <div class="dashboard-grid" style="margin-top:16px">
-      <section class="card chart-card chart-card-large">
-        <h2>Processo por Level</h2>
-        <canvas id="chartLCProcessoLevel"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>Turno por Level</h2>
-        <canvas id="chartLCTurnoLevel"></canvas>
-      </section>
-      <section class="card chart-card">
-        <h2>Top Logins por LC</h2>
-        <canvas id="chartLCTopLogin"></canvas>
-      </section>
+    <div class="db-graficos">
+      <div class="db-bloco"><h3>HC por área</h3><div class="db-canvas"><canvas id="chartArea"></canvas></div></div>
+      <div class="db-bloco"><h3>Status</h3><div class="db-canvas"><canvas id="chartStatus"></canvas></div></div>
+      <div class="db-bloco"><h3>HC por turno</h3><div class="db-canvas"><canvas id="chartTurno"></canvas></div></div>
+      <div class="db-bloco"><h3>Associados e PITs por turno</h3><div class="db-canvas"><canvas id="chartAssociados"></canvas></div></div>
+      <div class="db-bloco"><h3>Operacional por turno</h3><div class="db-canvas"><canvas id="chartOperacionalTurno"></canvas></div></div>
+      <div class="db-bloco"><h3>HC por cargo</h3><div class="db-canvas"><canvas id="chartCargo"></canvas></div></div>
     </div>
+  </section>
 
-  </div><!-- /dash-main -->
-</div><!-- /dash-layout -->
+  <!-- ── LC ATUAL ─────────────────────────────────────────────────── -->
+  <section class="db-painel" aria-labelledby="dbLcTitulo">
+    <header class="db-painel-topo">
+      <h2 id="dbLcTitulo">LC atual</h2>
+      <span class="db-fonte">Segue os filtros do Quadro do HC</span>
+    </header>
+
+    <dl class="db-ledger db-ledger-4">
+      <div><dt>Registros de LC</dt><dd id="lcTotalRegistros">0</dd></div>
+      <div><dt>Pessoas com LC</dt><dd id="lcPessoas">0</dd></div>
+      <div><dt>Processos</dt><dd id="lcProcessos">0</dd></div>
+      <div><dt>AA operacionais sem LC</dt><dd id="lcSemHc">0</dd></div>
+    </dl>
+
+    <div class="db-graficos">
+      <div class="db-bloco db-bloco-duplo"><h3>LC por processo</h3><div class="db-canvas db-canvas-alto"><canvas id="chartLCProcesso"></canvas></div></div>
+      <div class="db-bloco"><h3>LC por level</h3><div class="db-canvas db-canvas-alto"><canvas id="chartLCLevel"></canvas></div></div>
+      <div class="db-bloco"><h3>LC por turno</h3><div class="db-canvas"><canvas id="chartLCTurno"></canvas></div></div>
+      <div class="db-bloco"><h3>LC por área</h3><div class="db-canvas"><canvas id="chartLCArea"></canvas></div></div>
+      <div class="db-bloco"><h3>LC por cargo</h3><div class="db-canvas"><canvas id="chartLCCargo"></canvas></div></div>
+      <div class="db-bloco db-bloco-duplo"><h3>Processo por level</h3><div class="db-canvas db-canvas-alto"><canvas id="chartLCProcessoLevel"></canvas></div></div>
+      <div class="db-bloco"><h3>LC por status do HC</h3><div class="db-canvas db-canvas-alto"><canvas id="chartLCStatus"></canvas></div></div>
+      <div class="db-bloco"><h3>Turno por level</h3><div class="db-canvas"><canvas id="chartLCTurnoLevel"></canvas></div></div>
+      <div class="db-bloco db-bloco-duplo"><h3>Logins com mais LC</h3><div class="db-canvas"><canvas id="chartLCTopLogin"></canvas></div></div>
+    </div>
+  </section>
+
+</div>
+
+<style>
+/* Dashboard HC. Identidade do app: azul --primary e Arial. O azul é a única
+   cor de dado; vermelho/âmbar só para falta e "a confirmar".
+   Grade: canvas fluido; painéis com 1px de borda, sem sombra; 16px de gutter. */
+.db { --db-ink: #111827; --db-muted: #5b6472; --db-line: #e3e8ef; --db-rule: #eef1f5; --db-tint: #e6eef5;
+      --db-falta: #c4242a; --db-alerta: #b45309; color: var(--db-ink); }
+.db [hidden] { display: none !important; }
+.db h1, .db h2, .db h3 { margin: 0; color: var(--db-ink); }
+.db .num, .db dd, .db-att-valor { font-variant-numeric: tabular-nums; }
+
+.db-cabecalho { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 4px 0 16px; }
+.db-titulo h1 { font-size: 24px; line-height: 1.2; }
+.db-achado { margin: 4px 0 0; font-size: 15px; color: var(--db-ink); }
+.db-achado b { color: var(--db-falta); }
+.db-controles { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.db-segmento { display: inline-flex; border: 1px solid #d1d8e2; border-radius: 8px; overflow: hidden; background: #fff; }
+.db-segmento button { height: 36px; padding: 0 14px; border: 0; border-left: 1px solid #d1d8e2; background: #fff; color: #374151;
+  font: inherit; font-size: 13px; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
+.db-segmento button:first-child { border-left: 0; }
+.db-segmento button:hover { background: #f4f7fa; }
+.db-segmento button[aria-pressed="true"] { background: var(--primary); color: #fff; font-weight: 600; }
+.db-botao { height: 36px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 8px; background: var(--primary);
+  color: #fff; font-size: 14px; font-weight: 600; text-decoration: none; transition: background .15s; }
+.db-botao:hover { background: #083d61; }
+.db button:focus-visible, .db a:focus-visible, .db summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.db-painel { background: #fff; border: 1px solid var(--db-line); border-radius: 10px; padding: 20px; margin-bottom: 16px; min-width: 0; }
+.db-painel-topo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.db-painel-topo h2 { font-size: 18px; }
+.db-fonte { font-size: 13px; color: var(--db-muted); }
+.db-fonte .db-velho { color: var(--db-alerta); }
+
+.db-vazio { display: flex; flex-direction: column; gap: 4px; padding: 28px 20px; border: 1px dashed #cfd7e2; border-radius: 8px; color: var(--db-muted); font-size: 14px; }
+.db-vazio strong { color: var(--db-ink); font-size: 15px; }
+
+/* Resumo: attendance grande + ledger */
+.db-resumo { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); border: 1px solid var(--db-line); border-radius: 8px; overflow: hidden; }
+.db-att { padding: 20px 24px; background: #f7f9fb; border-right: 1px solid var(--db-line); }
+.db-rotulo { font-size: 14px; color: var(--db-muted); }
+.db-att-valor { display: block; font-size: 64px; line-height: 1; font-weight: 700; letter-spacing: -0.02em; margin: 8px 0 14px; color: var(--primary); }
+.db-barra { height: 10px; border-radius: 5px; background: var(--db-tint); overflow: hidden; }
+.db-barra span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: 5px; transition: width .4s ease; }
+.db-att-detalhe { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: var(--db-ink); }
+.db-att-detalhe .db-falta { color: var(--db-falta); font-weight: 600; }
+.db-att-detalhe .db-alerta { color: var(--db-alerta); font-weight: 600; }
+
+.db-ledger { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.db-ledger > div { padding: 16px 20px; border-left: 1px solid var(--db-line); border-top: 1px solid var(--db-line); min-width: 0; }
+.db-resumo .db-ledger > div:nth-child(odd) { border-left: 0; }
+.db-resumo .db-ledger > div:nth-child(-n+2) { border-top: 0; }
+.db-ledger dt { font-size: 13px; color: var(--db-muted); }
+.db-ledger dd { margin: 4px 0 0; font-size: 32px; line-height: 1.1; font-weight: 600; }
+.db-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--db-muted); }
+.db-ledger-5, .db-ledger-4 { border: 1px solid var(--db-line); border-radius: 8px; overflow: hidden; margin-bottom: 16px; }
+.db-ledger-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.db-ledger-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.db-ledger-5 > div, .db-ledger-4 > div { border-top: 0; }
+.db-ledger-5 > div:first-child, .db-ledger-4 > div:first-child { border-left: 0; }
+.db-ledger-5 dd, .db-ledger-4 dd { font-size: 26px; }
+
+/* Blocos */
+.db-grade { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.db-coluna { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.db-bloco { border: 1px solid var(--db-line); border-radius: 8px; padding: 16px; min-width: 0; }
+.db-bloco h3 { font-size: 15px; margin-bottom: 12px; }
+
+.db-tabela-rolagem { overflow-x: auto; }
+.db-tabela thead { position: static; background: transparent; color: inherit; }
+.db-tabela { width: 100%; border-collapse: collapse; font-size: 14px; }
+.db-tabela th { background: transparent; text-transform: none; letter-spacing: 0; text-align: left; font-weight: 600; font-size: 12px; color: var(--db-muted); padding: 0 10px 8px; border-bottom: 1px solid var(--db-line); white-space: nowrap; }
+.db-tabela td { padding: 9px 10px; border-bottom: 1px solid var(--db-rule); white-space: nowrap; }
+.db-tabela .num { text-align: right; }
+.db-tabela th:first-child, .db-tabela td:first-child { padding-left: 0; }
+.db-tabela th:last-child, .db-tabela td:last-child { padding-right: 0; }
+.db-tabela tbody tr:hover td { background: #f7f9fb; }
+.db-tabela tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--db-line); }
+.db-col-att { width: 32%; }
+.db-att-cel { display: flex; align-items: center; gap: 10px; }
+.db-att-cel .db-barra { flex: 1; height: 8px; min-width: 60px; }
+.db-att-cel b { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.db-zero { color: #9aa3ae; }
+.db-tabela .db-falta { color: var(--db-falta); font-weight: 600; }
+.db-tabela .db-alerta { color: var(--db-alerta); font-weight: 600; }
+.db-mov { display: block; font-size: 11px; color: var(--db-muted); }
+
+.db-barras { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.db-barras li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; font-size: 14px; }
+.db-barras .db-barra { grid-column: 1 / -1; height: 6px; }
+.db-barras strong { font-variant-numeric: tabular-nums; }
+.db-barras small { grid-column: 1 / -1; font-size: 12px; color: var(--db-muted); }
+.db-barras .db-nada { display: block; color: var(--db-muted); font-size: 14px; }
+
+.db-listas { margin-top: 12px; }
+.db-lista { border-top: 1px solid var(--db-rule); }
+.db-lista summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+.db-lista summary::-webkit-details-marker { display: none; }
+.db-lista summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid #6b7280; border-bottom: 1.6px solid #6b7280; transform: rotate(-45deg); margin-left: auto; transition: transform .15s; }
+.db-lista[open] summary::after { transform: rotate(45deg); }
+.db-n { font-weight: 400; color: var(--db-muted); font-variant-numeric: tabular-nums; }
+.db-lista ul { list-style: none; margin: 0 0 10px; padding: 0; columns: 2; column-gap: 24px; }
+.db-lista li { break-inside: avoid; padding: 4px 0; font-size: 13px; }
+.db-lista li span { color: var(--db-muted); }
+.db-lista-compacta ul { columns: 1; }
+.db-lista-compacta { margin-top: 12px; }
+
+/* Quadro do HC */
+.db-filtros { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.db-filtro { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; align-items: start; }
+.db-filtro-rotulo { font-size: 13px; color: var(--db-muted); line-height: 28px; }
+.db-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.db-chips .filter-pill { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 999px; border: 1px solid #dde3ea;
+  background: #fff; color: #374151; font: inherit; font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.db-chips .filter-pill:hover { border-color: var(--primary); color: var(--primary); }
+.db-chips .filter-pill.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.db-dica { margin: 2px 0 0 82px; font-size: 12px; color: var(--db-muted); }
+.db-dica kbd { font: inherit; font-size: 11px; padding: 1px 5px; border: 1px solid #d1d8e2; border-bottom-width: 2px; border-radius: 4px; background: #fff; }
+.db-limpar { height: 32px; padding: 0 12px; border: 1px solid #d1d8e2; border-radius: 8px; background: #fff; color: #374151; font: inherit; font-size: 13px; cursor: pointer; }
+.db-limpar:hover { border-color: var(--primary); color: var(--primary); }
+
+.db-graficos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.db-bloco-duplo { grid-column: span 2; }
+.db-canvas { position: relative; height: 260px; }
+.db-canvas-alto { height: 340px; }
+.db-canvas canvas { cursor: pointer; }
+
+@media (max-width: 1100px) {
+  .db-resumo, .db-grade { grid-template-columns: minmax(0, 1fr); }
+  .db-att { border-right: 0; border-bottom: 1px solid var(--db-line); }
+  .db-graficos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-ledger-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .db-ledger-5 > div:nth-child(4) { border-left: 0; }
+  .db-ledger-5 > div:nth-child(n+4) { border-top: 1px solid var(--db-line); }
+}
+@media (max-width: 700px) {
+  .db-painel { padding: 14px; }
+  .db-controles, .db-segmento { width: 100%; }
+  .db-segmento button { flex: 1; padding: 0 4px; font-size: 12px; }
+  .db-botao { width: 100%; justify-content: center; }
+  .db-att-valor { font-size: 52px; }
+  .db-graficos { grid-template-columns: minmax(0, 1fr); }
+  .db-bloco-duplo { grid-column: auto; }
+  .db-ledger-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-ledger-4 > div:nth-child(3) { border-left: 0; }
+  .db-ledger-4 > div:nth-child(n+3) { border-top: 1px solid var(--db-line); }
+  .db-ledger-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-ledger-5 > div { border-left: 1px solid var(--db-line) !important; }
+  .db-ledger-5 > div:nth-child(odd) { border-left: 0 !important; }
+  .db-ledger-5 > div:nth-child(n+3) { border-top: 1px solid var(--db-line); }
+  .db-filtro { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .db-dica { margin-left: 0; }
+  .db-lista ul { columns: 1; }
+}
+</style>
 
 <script src="{{ url_for('static', filename='js/dashboard_hc.js') }}"></script>
 {% endblock %}

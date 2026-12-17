@@ -1,50 +1,18 @@
-// ── Paleta de cores ──────────────────────────────────────────────
-const PALETTE = {
-  navy:    "#003a63",
-  blue:    "#1565c0",
-  teal:    "#00897b",
-  orange:  "#e65100",
-  red:     "#c62828",
-  purple:  "#6a1b9a",
-  green:   "#2e7d32",
-  yellow:  "#f9a825",
-  slate:   "#546e7a",
-  pink:    "#ad1457",
-};
+// ── Paleta ───────────────────────────────────────────────────────
+// Uma cor de dado só (o azul do app) e seus tons; vermelho/âmbar só onde é
+// falta ou alerta. Séries diferentes = tons do mesmo azul, nunca arco-íris.
+const AZUL = "#0a4c78";
+const TONS = ["#0a4c78", "#4f7fa3", "#93b2cb", "#c9d9e6", "#5b6472", "#9aa3ae"];
+const PALETTE = { blue: AZUL, navy: "#062f4b", pink: "#93b2cb", slate: "#9aa3ae" };
+const STATUS_COLORS = { "OPERACIONAL": AZUL, "Ausência": "#c4242a", "OFF": "#9aa3ae" };
+const LC_LEVEL_COLORS = { "LC1": "#c9d9e6", "LC3": "#93b2cb", "LC5": "#4f7fa3", "EXPERT": "#0a4c78", "Sem informacao": "#dfe4ea" };
 
-const AREA_COLORS = [
-  "#1565c0","#0277bd","#00838f","#2e7d32","#558b2f",
-  "#f57f17","#e65100","#6a1b9a","#ad1457","#c62828",
-  "#37474f","#4e342e",
-];
-
-const TURNO_COLORS = {
-  "ADM":        "#37474f",
-  "BLUE DAY":   "#1565c0",
-  "BLUE NIGHT": "#0277bd",
-  "RED DAY":    "#c62828",
-  "RED NIGHT":  "#ad1457",
-  "—":          "#90a4ae",
-};
-
-const STATUS_COLORS = {
-  "OPERACIONAL": "#2e7d32",
-  "VTE":         "#2563eb",
-  "VTO":         "#ea580c",
-  "Treinamento": "#00897b",
-  "Ausência":    "#64748b",
-  "Licença":     "#f9a825",
-  "Férias":      "#1976d2",
-  "OFF":         "#c62828",
-};
-
-const LC_LEVEL_COLORS = {
-  "LC1": "#1565c0",
-  "LC3": "#00897b",
-  "LC5": "#e65100",
-  "EXPERT": "#6a1b9a",
-  "Sem informacao": "#90a4ae",
-};
+if (window.Chart) {
+  Chart.defaults.font.family = "Arial, Helvetica, sans-serif";
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = "#5b6472";
+  Chart.defaults.borderColor = "#eef1f5";
+}
 
 // ── Estado dos filtros ───────────────────────────────────────────
 // Cada campo guarda uma lista de valores selecionados (OR entre eles).
@@ -97,11 +65,11 @@ function datalabelsPlugin() {
           const val = ds.data[i];
           if (!val) return;
           ctx.save();
-          ctx.font = "bold 12px Arial";
+          ctx.font = "600 12px Arial";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           const { x, y } = bar.tooltipPosition();
-          const text = String(val);
+          const text = Number(val).toLocaleString("pt-BR");
           const width = ctx.measureText(text).width;
 
           if (horizontal) {
@@ -153,7 +121,7 @@ function renderBarH(id, labels, values, colors, clickFn) {
         label: "Quantidade",
         data: values,
         backgroundColor: colors || PALETTE.blue,
-        borderRadius: 4,
+        borderRadius: 3, maxBarThickness: 36,
       }]
     },
     options: {
@@ -166,8 +134,8 @@ function renderBarH(id, labels, values, colors, clickFn) {
         tooltip: { callbacks: { label: ctx => ` ${ctx.parsed.x}` } }
       },
       scales: {
-        x: { suggestedMax: paddedMax(values), grid: { color: "#e8edf3" }, ticks: { color: "#374151" } },
-        y: { grid: { display: false }, ticks: { color: "#374151", font: { size: 11 }, autoSkip: false } }
+        x: { suggestedMax: paddedMax(values), grid: { color: "#eef1f5" }, ticks: { color: "#5b6472" } },
+        y: { grid: { display: false }, ticks: { color: "#5b6472", font: { size: 11 }, autoSkip: false } }
       },
       onClick(evt, elements) {
         if (!elements.length) return;
@@ -191,7 +159,7 @@ function renderBarV(id, labels, values, colors, clickFn) {
         label: "Quantidade",
         data: values,
         backgroundColor: colors || PALETTE.blue,
-        borderRadius: 4,
+        borderRadius: 3, maxBarThickness: 36,
       }]
     },
     options: {
@@ -203,8 +171,8 @@ function renderBarV(id, labels, values, colors, clickFn) {
         tooltip: { callbacks: { label: ctx => ` ${ctx.parsed.y}` } }
       },
       scales: {
-        y: { suggestedMax: paddedMax(values), grid: { color: "#e8edf3" }, ticks: { color: "#374151" } },
-        x: { grid: { display: false }, ticks: { color: "#374151", font: { size: 11 } } }
+        y: { suggestedMax: paddedMax(values), grid: { color: "#eef1f5" }, ticks: { color: "#5b6472" } },
+        x: { grid: { display: false }, ticks: { color: "#5b6472", font: { size: 11 } } }
       },
       onClick(evt, elements) {
         if (!elements.length) return;
@@ -258,7 +226,7 @@ function renderGrouped(id, mapa, series, serieColors, clickFn) {
     label: name,
     data: labels.map(l => mapa[l][name] || 0),
     backgroundColor: serieColors[i],
-    borderRadius: 3,
+    borderRadius: 3, maxBarThickness: 28,
   }));
 
   const ctx = document.getElementById(id);
@@ -272,11 +240,11 @@ function renderGrouped(id, mapa, series, serieColors, clickFn) {
       maintainAspectRatio: false,
       layout: { padding: { top: 20, right: 8 } },
       plugins: {
-        legend: { position: "top", labels: { boxWidth: 12, font: { size: 11 } } }
+        legend: { position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 10, font: { size: 12 } } }
       },
       scales: {
-        y: { suggestedMax: paddedMax(allValues), grid: { color: "#e8edf3" }, ticks: { color: "#374151" } },
-        x: { grid: { display: false }, ticks: { color: "#374151", font: { size: 11 } } }
+        y: { suggestedMax: paddedMax(allValues), grid: { color: "#eef1f5" }, ticks: { color: "#5b6472" } },
+        x: { grid: { display: false }, ticks: { color: "#5b6472", font: { size: 11 } } }
       },
       onClick(evt, elements) {
         if (!elements.length) return;
@@ -334,7 +302,7 @@ function seriesFromMap(mapa) {
 }
 
 function colorsForSeries(series) {
-  return series.map((name, i) => LC_LEVEL_COLORS[name] || AREA_COLORS[i % AREA_COLORS.length]);
+  return series.map((name, i) => LC_LEVEL_COLORS[name] || TONS[i % TONS.length]);
 }
 
 // ── Carregar e renderizar tudo ────────────────────────────────────
@@ -343,11 +311,11 @@ async function carregarDashboard() {
   const data = await res.json();
 
   // Cards
-  document.getElementById("hcTotal").textContent       = data.cards.hc_total;
-  document.getElementById("hcOperacional").textContent = data.cards.hc_operacional;
-  document.getElementById("pctOutbound").textContent   = `${data.cards.pct_outbound}%`;
-  document.getElementById("pctInbound").textContent    = `${data.cards.pct_inbound}%`;
-  document.getElementById("pctIcqa").textContent       = `${data.cards.pct_icqa}%`;
+  document.getElementById("hcTotal").textContent       = fmtN(data.cards.hc_total);
+  document.getElementById("hcOperacional").textContent = fmtN(data.cards.hc_operacional);
+  document.getElementById("pctOutbound").textContent   = fmtPct(data.cards.pct_outbound);
+  document.getElementById("pctInbound").textContent    = fmtPct(data.cards.pct_inbound);
+  document.getElementById("pctIcqa").textContent       = fmtPct(data.cards.pct_icqa);
 
   // Pills de filtro
   renderPills("filterArea",    data.filtros_disponiveis.areas,    "area");
@@ -359,7 +327,7 @@ async function carregarDashboard() {
   // ── HC por Área (horizontal) ────────────────────────────────
   const areaLabels = Object.keys(data.por_area);
   const areaVals   = Object.values(data.por_area);
-  const areaCores  = areaLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]);
+  const areaCores  = AZUL;
   renderBarH("chartArea", areaLabels, areaVals, areaCores, (label) => {
     window.location.href = listUrl({ area: label });
   });
@@ -367,7 +335,7 @@ async function carregarDashboard() {
   // ── HC por Cargo (vertical) ─────────────────────────────────
   const cargoLabels = Object.keys(data.por_cargo);
   const cargoVals   = Object.values(data.por_cargo);
-  const cargoCores  = cargoLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]);
+  const cargoCores  = AZUL;
   renderBarV("chartCargo", cargoLabels, cargoVals, cargoCores, (label) => {
     // No LIST o cargo gravado é sempre "PIT" (o filtro não tem opção "PIT Trainee" -
     // é só um rótulo visual aqui e lá, ver models/hc_gig2.py:cargo_exibicao).
@@ -377,7 +345,7 @@ async function carregarDashboard() {
   // ── Associados e PITs por turno ─────────────────────────────
   renderGrouped("chartAssociados", data.associados_e_pits,
     ["Associado", "PIT"],
-    [PALETTE.blue, PALETTE.pink],
+    [AZUL, "#93b2cb"],
     (turno, cargo) => {
       window.location.href = listUrl({ turno, cargo });
     }
@@ -386,15 +354,14 @@ async function carregarDashboard() {
   // ── HC por Turno (doughnut) ─────────────────────────────────
   const turnoLabels = Object.keys(data.por_turno);
   const turnoVals   = Object.values(data.por_turno);
-  const turnoCores  = turnoLabels.map(l => TURNO_COLORS[l] || PALETTE.slate);
-  renderDoughnut("chartTurno", turnoLabels, turnoVals, turnoCores, (label) => {
+  renderBarV("chartTurno", turnoLabels, turnoVals, AZUL, (label) => {
     window.location.href = listUrl({ turno: label });
   });
 
   // ── Status (horizontal) ─────────────────────────────────────
   const statusLabels = Object.keys(data.status);
   const statusVals   = Object.values(data.status);
-  const statusCores  = statusLabels.map(l => STATUS_COLORS[l] || PALETTE.slate);
+  const statusCores  = statusLabels.map(l => STATUS_COLORS[l] || "#4f7fa3");
   renderBarH("chartStatus", statusLabels, statusVals, statusCores, (label) => {
     window.location.href = listUrl({ status: label });
   });
@@ -402,7 +369,7 @@ async function carregarDashboard() {
   // ── HC Operacional por Turno (grouped) ──────────────────────
   renderGrouped("chartOperacionalTurno", data.operacional_por_turno,
     ["Analista", "Associado", "PIT"],
-    [PALETTE.navy, PALETTE.blue, PALETTE.pink],
+    ["#5b6472", AZUL, "#93b2cb"],
     (turno, cargo) => {
       window.location.href = listUrl({ turno, cargo, status: "OPERACIONAL" });
     }
@@ -410,50 +377,50 @@ async function carregarDashboard() {
 
   const lc = data.lc || {};
   const lcCards = lc.cards || {};
-  document.getElementById("lcTotalRegistros").textContent = lcCards.total_registros || 0;
-  document.getElementById("lcPessoas").textContent = lcCards.pessoas_com_lc || 0;
-  document.getElementById("lcProcessos").textContent = lcCards.processos || 0;
-  document.getElementById("lcSemHc").textContent = lcCards.sem_hc || 0;
+  document.getElementById("lcTotalRegistros").textContent = fmtN(lcCards.total_registros);
+  document.getElementById("lcPessoas").textContent = fmtN(lcCards.pessoas_com_lc);
+  document.getElementById("lcProcessos").textContent = fmtN(lcCards.processos);
+  document.getElementById("lcSemHc").textContent = fmtN(lcCards.sem_hc);
 
   const lcProcesso = topEntries(lc.por_processo, 15);
   const lcProcessoLabels = Object.keys(lcProcesso);
   const lcProcessoVals = Object.values(lcProcesso);
   renderBarH("chartLCProcesso", lcProcessoLabels, lcProcessoVals,
-    lcProcessoLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]),
+    AZUL,
     (label) => { window.location.href = lcListUrl({ process_name: label }); }
   );
 
   const lcLevelLabels = Object.keys(lc.por_level || {});
   const lcLevelVals = Object.values(lc.por_level || {});
   renderBarV("chartLCLevel", lcLevelLabels, lcLevelVals,
-    lcLevelLabels.map((l, i) => LC_LEVEL_COLORS[l] || AREA_COLORS[i % AREA_COLORS.length]),
+    lcLevelLabels.map((l, i) => LC_LEVEL_COLORS[l] || TONS[i % TONS.length]),
     (label) => { window.location.href = lcListUrl({ lc_level: label }); }
   );
 
   const lcTurnoLabels = Object.keys(lc.por_turno || {});
   const lcTurnoVals = Object.values(lc.por_turno || {});
-  renderDoughnut("chartLCTurno", lcTurnoLabels, lcTurnoVals,
-    lcTurnoLabels.map(l => TURNO_COLORS[l] || PALETTE.slate),
+  renderBarV("chartLCTurno", lcTurnoLabels, lcTurnoVals,
+    AZUL,
     (label) => { window.location.href = lcListUrl({ turno: label }); }
   );
 
   const lcArea = topEntries(lc.por_area, 12);
   const lcAreaLabels = Object.keys(lcArea);
   renderBarH("chartLCArea", lcAreaLabels, Object.values(lcArea),
-    lcAreaLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]),
+    AZUL,
     (label) => { window.location.href = lcListUrl({ area: label }); }
   );
 
   const lcCargo = topEntries(lc.por_cargo, 12);
   const lcCargoLabels = Object.keys(lcCargo);
   renderBarV("chartLCCargo", lcCargoLabels, Object.values(lcCargo),
-    lcCargoLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]),
+    AZUL,
     (label) => { window.location.href = lcListUrl({ cargo: label }); }
   );
 
   const lcStatusLabels = Object.keys(lc.por_status || {});
   renderBarH("chartLCStatus", lcStatusLabels, Object.values(lc.por_status || {}),
-    lcStatusLabels.map(l => STATUS_COLORS[l] || PALETTE.slate),
+    lcStatusLabels.map(l => STATUS_COLORS[l] || "#4f7fa3"),
     (label) => { window.location.href = lcListUrl({ status: label }); }
   );
 
@@ -472,9 +439,161 @@ async function carregarDashboard() {
   const topLogin = topEntries(lc.top_login, 15);
   const topLoginLabels = Object.keys(topLogin);
   renderBarH("chartLCTopLogin", topLoginLabels, Object.values(topLogin),
-    topLoginLabels.map((_, i) => AREA_COLORS[i % AREA_COLORS.length]),
+    AZUL,
     (login) => { window.location.href = lcListUrl({ login }); }
   );
+}
+
+
+// ── Presença do turno (mesmos dados validados da Auditoria FCLM do Tree) ──
+let turnoPresenca = "";
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtPct = (v) => v === null || v === undefined ? "–" : `${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+const fmtN = (v) => Number(v || 0).toLocaleString("pt-BR");
+const plural = (n, um, varios) => `${fmtN(n)} ${n === 1 ? um : varios}`;
+
+function idadeTexto(min) {
+  if (min === null || min === undefined) return "";
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  return `há ${h} h${min % 60 ? ` ${min % 60} min` : ""}`;
+}
+
+function renderTurnos(turnos, atual) {
+  const el = document.getElementById("dbTurnos");
+  el.innerHTML = turnos.map(t => `<button type="button" aria-pressed="${t === atual}" data-turno="${esc(t)}">${esc(t)}</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.turno !== turnoPresenca) carregarPresenca(b.dataset.turno);
+  }));
+}
+
+function barraHtml(valor, max) {
+  const w = max ? Math.max(0, Math.min(100, (valor / max) * 100)) : 0;
+  return `<div class="db-barra" aria-hidden="true"><span style="width:${w}%"></span></div>`;
+}
+
+function celulaNum(v, classe) {
+  return v ? `<td class="num ${classe || ""}">${fmtN(v)}</td>` : `<td class="num db-zero">0</td>`;
+}
+
+function linhaSetor(s, total) {
+  const att = s.attendance;
+  const mov = [];
+  if (s.ls_saiu) mov.push(`−${s.ls_saiu} LS`);
+  if (s.ls_entrou) mov.push(`+${s.ls_entrou} LS`);
+  if (s.he) mov.push(`+${s.he} HE`);
+  const tag = total ? "td" : "td";
+  return `<tr>
+    <${tag}>${esc(s.setor)}</${tag}>
+    <td class="num">${fmtN(s.escalados)}</td>
+    <td class="num">${fmtN(s.presentes)}</td>
+    ${celulaNum(s.faltas, "db-falta")}
+    ${celulaNum(s.a_confirmar, "db-alerta")}
+    <td><div class="db-att-cel">${barraHtml(att || 0, 100)}<b>${fmtPct(att)}</b></div></td>
+    <td class="num">${fmtN(s.efetivo)}${mov.length ? `<span class="db-mov">${esc(mov.join(" · "))}</span>` : ""}</td>
+  </tr>`;
+}
+
+function itemPessoa(p, extra) {
+  return `<li>${esc(p.nome_completo)} <span>· ${esc(p.login || "sem login")} · ${esc(p.area || "sem setor")}${extra ? ` · ${esc(extra)}` : ""}</span></li>`;
+}
+
+function renderPresenca(d) {
+  const vazio = document.getElementById("dbPresencaVazia");
+  const corpo = document.getElementById("dbPresenca");
+  const achado = document.getElementById("dbAchado");
+  const fonte = document.getElementById("dbFonte");
+  renderTurnos(d.turnos || [], d.turno);
+
+  if (!d.disponivel) {
+    vazio.hidden = false; corpo.hidden = true; fonte.textContent = "";
+    achado.textContent = `${d.turno}: sem retrato do FCLM nas últimas 14 h.`;
+    return;
+  }
+  vazio.hidden = true; corpo.hidden = false;
+
+  const idades = [];
+  if (d.verificacao_em) idades.push(`verificação por login ${idadeTexto(d.verificacao_idade_min)}`);
+  if (d.retrato_em) idades.push(`retrato do FCLM ${idadeTexto(d.retrato_idade_min)}`);
+  const velho = Math.min(...[d.verificacao_idade_min, d.retrato_idade_min].filter(v => v !== null && v !== undefined)) > 60;
+  fonte.innerHTML = `Dados validados do Tree: <span class="${velho ? "db-velho" : ""}">${esc(idades.join(" · "))}</span>`;
+
+  const t = d.turno_total;
+  document.getElementById("dbAttTurno").textContent = fmtPct(t.attendance);
+  document.getElementById("dbAttBarra").style.width = `${t.attendance || 0}%`;
+  const partes = [`<b>${fmtN(t.presentes)}</b> de ${plural(t.escalados, "escalado", "escalados")} presentes`];
+  partes.push(t.faltas ? `<span class="db-falta">${plural(t.faltas, "falta confirmada", "faltas confirmadas")}</span>` : "nenhuma falta confirmada");
+  if (t.a_confirmar) partes.push(`<span class="db-alerta">${fmtN(t.a_confirmar)} a confirmar</span>`);
+  if (t.vto) partes.push(`${plural(t.vto, "VTO", "VTOs")} fora da conta`);
+  document.getElementById("dbAttDetalhe").innerHTML = partes.join(" · ");
+
+  const p = d.presentes;
+  document.getElementById("dbAA").textContent = fmtN(p.AA);
+  document.getElementById("dbPIT").textContent = fmtN(p.PIT);
+  document.getElementById("dbAASub").textContent = p.he_aa ? `+${fmtN(p.he_aa)} em HE` : "do turno";
+  document.getElementById("dbPITSub").textContent = p.he_pit ? `+${fmtN(p.he_pit)} em HE` : "do turno";
+  document.getElementById("dbHE").textContent = fmtN(d.he.total);
+  document.getElementById("dbLS").textContent = fmtN(d.ls.total);
+
+  // Achado: a frase do topo diz o que precisa de atenção agora.
+  const piores = d.setores.filter(s => s.escalados && (s.faltas || s.a_confirmar))
+    .sort((a, b) => (a.attendance ?? 100) - (b.attendance ?? 100));
+  let frase = `${esc(d.turno)}: attendance de ${fmtPct(t.attendance)}`;
+  if (t.faltas || t.a_confirmar) {
+    frase += ` com <b>${plural(t.faltas + t.a_confirmar, "ausente", "ausentes")}</b>`;
+    if (piores.length) frase += `; o setor mais desfalcado é ${esc(piores[0].setor)} (${fmtPct(piores[0].attendance)})`;
+    if (t.a_confirmar) frase += `. ${fmtN(t.a_confirmar)} ainda a confirmar no Tree`;
+  } else {
+    frase += ", ninguém faltando";
+  }
+  achado.innerHTML = frase + ".";
+
+  document.getElementById("dbSetores").innerHTML = d.setores.length
+    ? d.setores.map(s => linhaSetor(s)).join("")
+    : `<tr><td colspan="7" class="db-zero">Nenhum AA ou PIT escalado neste turno.</td></tr>`;
+  const efetivo = d.setores.reduce((a, s) => a + s.efetivo, 0);
+  document.getElementById("dbSetoresTotal").innerHTML = linhaSetor({
+    setor: "Turno", escalados: t.escalados, presentes: t.presentes, faltas: t.faltas,
+    a_confirmar: t.a_confirmar, attendance: t.attendance, efetivo, ls_saiu: 0, ls_entrou: 0, he: 0,
+  });
+
+  const faltas = d.faltas || [], conf = d.a_confirmar || [];
+  document.getElementById("dbFaltasN").textContent = fmtN(faltas.length);
+  document.getElementById("dbFaltasLista").innerHTML = faltas.map(f => itemPessoa(f, f.motivo)).join("") || `<li><span>Nenhuma.</span></li>`;
+  document.getElementById("dbConfirmarN").textContent = fmtN(conf.length);
+  document.getElementById("dbConfirmarLista").innerHTML = conf.map(f => itemPessoa(f, f.motivo)).join("") || `<li><span>Nenhuma.</span></li>`;
+
+  const maxLs = Math.max(0, ...d.ls.por_destino.map(x => x.total));
+  document.getElementById("dbLSSetores").innerHTML = d.ls.por_destino.length
+    ? d.ls.por_destino.map(x => {
+        const origens = Object.entries(x.origens).map(([o, n]) => `${n} de ${o}`).join(" · ");
+        return `<li><span>${esc(x.setor)}</span><strong>${fmtN(x.total)}</strong>${barraHtml(x.total, maxLs)}<small>${esc(origens)}</small></li>`;
+      }).join("")
+    : `<li><span class="db-nada">Ninguém emprestado neste turno.</span></li>`;
+
+  const heSet = Object.entries(d.he.por_setor || {});
+  const maxHe = Math.max(0, ...heSet.map(([, n]) => n));
+  document.getElementById("dbHESetores").innerHTML = heSet.length
+    ? heSet.map(([setor, n]) => `<li><span>${esc(setor)}</span><strong>${fmtN(n)}</strong>${barraHtml(n, maxHe)}</li>`).join("")
+    : `<li><span class="db-nada">Nenhum VTE confirmado neste turno.</span></li>`;
+  document.getElementById("dbHEN").textContent = fmtN(d.he.lista.length);
+  document.getElementById("dbHELista").innerHTML = d.he.lista.map(h => itemPessoa(h,
+    `${h.agendado ? "agendado" : "VTE"}${h.turno_origem ? ` · de ${h.turno_origem}` : ""}`)).join("") || `<li><span>Ninguém.</span></li>`;
+}
+
+async function carregarPresenca(turno) {
+  const url = `/api/hc/dashboard/presenca${turno ? `?turno=${encodeURIComponent(turno)}` : ""}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+    turnoPresenca = d.turno;
+    renderPresenca(d);
+  } catch (e) {
+    document.getElementById("dbAchado").textContent = "Não deu para carregar a presença do turno. Tente atualizar a página.";
+  }
 }
 
 document.getElementById("btnLimparFiltros").addEventListener("click", () => {
@@ -483,3 +602,4 @@ document.getElementById("btnLimparFiltros").addEventListener("click", () => {
 });
 
 carregarDashboard();
+carregarPresenca();
