@@ -392,8 +392,8 @@ async function carregarDashboard() {
 
   // ── HC Operacional por Turno (grouped) ──────────────────────
   renderGrouped("chartOperacionalTurno", data.operacional_por_turno,
-    ["Analista", "Associado", "PIT"],
-    [() => "#c2c8d0", corTurno, corTurnoClara],
+    ["Associado", "PIT"],
+    [corTurno, corTurnoClara],
     (turno, cargo) => {
       window.location.href = listUrl({ turno, cargo, status: "OPERACIONAL" });
     }

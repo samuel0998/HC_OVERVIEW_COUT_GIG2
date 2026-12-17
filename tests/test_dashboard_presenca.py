@@ -134,3 +134,18 @@ class PaginaDashboardTest(TreeTestBase):
         with self._como():
             html = self.client.get("/dashboard").get_data(as_text=True)
         self.assertIn("Presença do turno", html)
+
+
+class DashboardSoAAePITTest(TreeTestBase):
+    def test_analista_fica_fora_do_dashboard(self):
+        from models.lc_atual import LCAtual
+        LCAtual.__table__.create(db.engine)
+        self._colaborador(nome_completo="Aa", login="aa1", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Pit", login="pit1", cargo="PIT", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Ana", login="an1", cargo="Analista", area="INBOUND", turno="BLUE DAY")
+        with self._como():
+            d = self.client.get("/api/hc/dashboard").get_json()
+        self.assertEqual((d["cards"]["hc_total"], d["cards"]["hc_operacional"]), (2, 2))
+        self.assertNotIn("Analista", d["por_cargo"])
+        self.assertEqual(d["filtros_disponiveis"]["cargos"], ["Associado", "PIT"])
+        self.assertEqual(d["operacional_por_turno"]["BLUE DAY"], {"Associado": 1, "PIT": 1})

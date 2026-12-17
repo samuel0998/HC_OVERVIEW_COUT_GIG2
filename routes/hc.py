@@ -4920,6 +4920,8 @@ def aplicar_status_auditoria_fclm(item_id):
 
 # ── API: Dashboard ─────────────────────────────────────────────
 
+CARGOS_DASHBOARD = ("AA", "Associado", "PIT", "PIT Trainee")
+
 
 @hc_bp.route("/api/hc/dashboard", methods=["GET"])
 @login_required
@@ -4933,6 +4935,10 @@ def dashboard_data():
 
     todos = HCGig2.query.all()
     _aplicar_regra_hc_atual(todos)
+    # Pedido do usuário (17/12/2026): o Dashboard é só de AA e PIT (inclui PIT
+    # Trainee, que é gravado como PIT). Analista e demais cargos ficam fora de
+    # tudo aqui - cards, gráficos, filtros e LC.
+    todos = [r for r in todos if _cargo_eh(r.cargo, *CARGOS_DASHBOARD)]
 
     registros = todos
     if f_area:
@@ -4994,7 +5000,6 @@ def dashboard_data():
         if turno == "ADM":
             continue
         operacional_por_turno[turno] = {
-            "Analista":  sum(1 for r in registros if _conta_no_turno(r, turno) and _cargo_eh(r.cargo, "Analista")        and r.status == "OPERACIONAL"),
             "Associado": sum(1 for r in registros if _conta_no_turno(r, turno) and _cargo_eh(r.cargo, "AA", "Associado") and r.status == "OPERACIONAL"),
             "PIT":       sum(1 for r in registros if _conta_no_turno(r, turno) and _cargo_eh(r.cargo, "PIT")             and r.status == "OPERACIONAL"),
         }
@@ -5091,7 +5096,7 @@ def dashboard_data():
             "areas":    areas_disponiveis,
             "turnos":   turnos_disponiveis,
             "status":   status_disponiveis,
-            "cargos":   ["Associado", "PIT", "Analista"],
+            "cargos":   ["Associado", "PIT"],
             "agencias": agencias_disponiveis,
         },
         "filtros_ativos": {"area": f_area, "turno": f_turno, "status": f_status, "cargo": f_cargo, "agencia": f_agencia},
