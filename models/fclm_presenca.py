@@ -520,6 +520,7 @@ def indicadores_presenca(colaboradores, auditoria, turno):
         return setores.setdefault(nome, {
             "setor": nome, "escalados": 0, "presentes": 0, "faltas": 0, "a_confirmar": 0, "vto": 0,
             "aa_presentes": 0, "pit_presentes": 0, "ls_saiu": 0, "ls_entrou": 0, "he": 0,
+            "ausencias": 0, "pessoas": [],
         })
 
     presentes = {"AA": 0, "PIT": 0}
@@ -558,24 +559,33 @@ def indicadores_presenca(colaboradores, auditoria, turno):
         s["escalados"] += 1
         if c.status in ("Ausência", "Ausencia"):
             # Era esperado (operacional antes da Ausência) e não veio: falta.
+            situacao = "Ausência aplicada"
             s["faltas"] += 1
-            faltas_lista.append({**resumo, "motivo": "Ausência aplicada"})
+            s["ausencias"] += 1
+            faltas_lista.append({**resumo, "motivo": situacao})
         elif visto:
+            situacao = "presente"
             s["presentes"] += 1
             s["aa_presentes" if cargo == "AA" else "pit_presentes"] += 1
             presentes[cargo] += 1
         elif c.id in faltas_login:
+            situacao = "falta pelo login"
             s["faltas"] += 1
             faltas_lista.append({**resumo, "motivo": "sem atividade no login"})
         else:
+            situacao = "a confirmar"
             s["a_confirmar"] += 1
             a_confirmar_lista.append({**resumo, "motivo": "só pelo nome"})
+        s["pessoas"].append({"nome_completo": c.nome_completo, "login": c.login or "",
+                             "cargo": cargo, "situacao": situacao})
 
     def pct(p, e):
         return round(p * 100.0 / e, 1) if e else None
 
     linhas = []
+    ordem = {"Ausência aplicada": 0, "falta pelo login": 1, "a confirmar": 2, "presente": 3}
     for s in setores.values():
+        s["pessoas"].sort(key=lambda x: (ordem.get(x["situacao"], 9), x["nome_completo"] or ""))
         s["attendance"] = pct(s["presentes"], s["escalados"])
         # Quem está trabalhando no setor agora: operacionais presentes do setor,
         # mais quem veio de LS e de HE (quem saiu de LS já não é operacional aqui).

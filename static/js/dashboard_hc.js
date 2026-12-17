@@ -510,16 +510,37 @@ function linhaSetor(s, total) {
   const mov = [];
   if (s.ls_entrou) mov.push(`+${s.ls_entrou} LS`);
   if (s.he) mov.push(`+${s.he} HE`);
-  const tag = total ? "td" : "td";
-  return `<tr>
-    <${tag}>${esc(s.setor)}</${tag}>
+  const pessoas = s.pessoas || [];
+  const abre = !total && pessoas.length;
+  const faltas = s.faltas
+    ? `<td class="num db-falta">${fmtN(s.faltas)}${s.ausencias ? `<span class="db-mov">${fmtN(s.ausencias)} Ausência</span>` : ""}</td>`
+    : `<td class="num db-zero">0</td>`;
+  const linha = `<tr class="${abre ? "db-linha-abre" : ""}" ${abre ? `tabindex="0" role="button" aria-expanded="false" data-setor="${esc(s.setor)}" title="Ver quem são os escalados"` : ""}>
+    <td>${abre ? `<span class="db-seta" aria-hidden="true"></span>` : ""}${esc(s.setor)}</td>
     <td class="num">${fmtN(s.escalados)}</td>
     <td class="num">${fmtN(s.presentes)}</td>
-    ${celulaNum(s.faltas, "db-falta")}
+    ${faltas}
     ${celulaNum(s.a_confirmar, "db-alerta")}
     <td><div class="db-att-cel">${barraHtml(att || 0, 100)}<b>${fmtPct(att)}</b></div></td>
     <td class="num">${fmtN(s.efetivo)}${mov.length ? `<span class="db-mov">${esc(mov.join(" · "))}</span>` : ""}</td>
   </tr>`;
+  if (!abre) return linha;
+  const cls = { "presente": "", "Ausência aplicada": "db-falta", "falta pelo login": "db-falta", "a confirmar": "db-alerta" };
+  const nomes = pessoas.map(p => `<li><span class="${cls[p.situacao] || ""}">${esc(p.situacao)}</span> ${esc(p.nome_completo)} <small>· ${esc(p.login || "sem login")} · ${esc(p.cargo)}</small></li>`).join("");
+  return linha + `<tr class="db-detalhe" hidden><td colspan="7"><ul>${nomes}</ul></td></tr>`;
+}
+
+function ligarLinhasSetor() {
+  document.querySelectorAll("#dbSetores .db-linha-abre").forEach(tr => {
+    const alternar = () => {
+      const det = tr.nextElementSibling;
+      const aberto = tr.getAttribute("aria-expanded") === "true";
+      tr.setAttribute("aria-expanded", String(!aberto));
+      det.hidden = aberto;
+    };
+    tr.addEventListener("click", alternar);
+    tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(); } });
+  });
 }
 
 function itemPessoa(p, extra) {
@@ -580,11 +601,13 @@ function renderPresenca(d) {
   document.getElementById("dbSetores").innerHTML = d.setores.length
     ? d.setores.map(s => linhaSetor(s)).join("")
     : `<tr><td colspan="7" class="db-zero">Nenhum AA ou PIT escalado neste turno.</td></tr>`;
+  ligarLinhasSetor();
   const efetivo = d.setores.reduce((a, s) => a + s.efetivo, 0);
   document.getElementById("dbSetoresTotal").innerHTML = linhaSetor({
     setor: "Turno", escalados: t.escalados, presentes: t.presentes, faltas: t.faltas,
     a_confirmar: t.a_confirmar, attendance: t.attendance, efetivo, ls_saiu: 0, ls_entrou: 0, he: 0,
-  });
+    ausencias: d.setores.reduce((a, s) => a + (s.ausencias || 0), 0),
+  }, true);
 
   const faltas = d.faltas || [], conf = d.a_confirmar || [];
   document.getElementById("dbFaltasN").textContent = fmtN(faltas.length);

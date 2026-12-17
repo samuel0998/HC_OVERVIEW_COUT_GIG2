@@ -268,7 +268,11 @@ class HCGig2(db.Model):
             # Ausência vale só pelo dia marcado (24h). Sem data registrada, assume hoje.
             # A partir do dia seguinte, volta automaticamente para OPERACIONAL.
             if not self.data_inicio_ausencia:
+                # Grava a data (alterou_bloqueios=True força o commit): sem isso a
+                # data ficava só em memória e a Ausência virava "de hoje" todo
+                # dia, sem nunca expirar.
                 self.data_inicio_ausencia = hoje
+                alterou_bloqueios = True
             elif hoje > self.data_inicio_ausencia:
                 self.status = "OPERACIONAL"
                 self.data_inicio_ausencia = None

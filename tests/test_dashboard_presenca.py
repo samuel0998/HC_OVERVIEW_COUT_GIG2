@@ -142,3 +142,22 @@ class DashboardSoAAePITTest(TreeTestBase):
         self.assertNotIn("Analista", d["por_cargo"])
         self.assertEqual(d["filtros_disponiveis"]["cargos"], ["Associado", "PIT"])
         self.assertEqual(d["operacional_por_turno"]["BLUE DAY"], {"Associado": 1, "PIT": 1})
+
+
+class AusenciaSemDataTest(unittest.TestCase):
+    def test_grava_a_data_para_a_ausencia_expirar(self):
+        from datetime import date
+        c = HCGig2(nome_completo="X", cargo="Associado", status="Ausência", data_inicio_ausencia=None)
+        self.assertTrue(c.aplicar_status_por_data(hoje=date(2026, 12, 17)))
+        self.assertEqual(c.data_inicio_ausencia, date(2026, 12, 17))
+        c.aplicar_status_por_data(hoje=date(2026, 12, 18))
+        self.assertEqual(c.status, "OPERACIONAL")
+
+
+class PessoasPorSetorTest(IndicadoresPresencaTest):
+    def test_setor_lista_quem_e_escalado(self):
+        s = {x["setor"]: x for x in self.r["setores"]}
+        sit = [(p["nome_completo"], p["situacao"]) for p in s["INBOUND"]["pessoas"]]
+        self.assertEqual(sit[0], ("Pessoa 5", "Ausência aplicada"))
+        self.assertEqual(len(sit), s["INBOUND"]["escalados"])
+        self.assertEqual(s["INBOUND"]["ausencias"], 1)
