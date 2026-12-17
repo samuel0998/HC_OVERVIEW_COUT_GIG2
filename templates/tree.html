@@ -149,8 +149,64 @@ function listaAuditoriaHtml(chave, titulo, explicacao, itens, linha, tom, aberta
     return `<details class="tv-lista" id="fclmLista-${chave}"${aberta ? ' open' : ''}>
         <summary><span class="tv-dot ${tom ? 'tv-dot-' + tom : ''}" aria-hidden="true"></span>
             <span class="tv-lista-titulo">${titulo}</span><span class="tv-lista-qtd">${itens.length}</span>
-            <span class="tv-lista-exp">${explicacao}</span></summary>
+            <span class="tv-lista-exp">${explicacao}</span>
+            ${COPIAVEIS[chave] ? `<button type="button" class="tv-copiar" onclick="event.preventDefault(); event.stopPropagation(); copiarTabelaAuditoria('${chave}', this)">Copiar para o Teams</button>` : ''}</summary>
         <ul>${itens.map(linha).join('')}</ul></details>`;
+}
+// ── Copiar Faltas / HE como tabela para colar no Teams ──
+// O Teams cola HTML como tabela; texto com tabulação fica de reserva (e-mail, Excel).
+const COPIAVEIS = {
+    faltas: {
+        titulo: () => `Faltas no turno ${auditoria.turno}`,
+        itens: () => auditoria.faltas || [],
+        colunas: [
+            ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Área', p => p.area],
+            ['Turno', p => p.turno], ['Status no HC', p => p.status],
+            ['Confirmação', p => p.fonte === 'login' ? 'pelo login (sem atividade em 14 h)' : 'só pelo nome'],
+        ],
+    },
+    he: {
+        titulo: () => `HE fora do turno (trabalhando no ${auditoria.turno})`,
+        itens: () => auditoria.he || [],
+        colunas: [
+            ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Turno no HC', p => p.turno],
+            ['Área no HC', p => p.area], ['Motivo', p => p.motivo_turno], ['Última atividade', p => p.hora_atividade],
+            ['Setor no FCLM', p => p.setor_fclm], ['Processo', p => [p.processo, p.funcao].filter(Boolean).join(' ♦ ')],
+        ],
+    },
+};
+async function copiarTabelaAuditoria(chave, botao) {
+    const def = COPIAVEIS[chave];
+    if (!def || !auditoria || !auditoria.disponivel) return;
+    const itens = def.itens();
+    const quando = new Date(auditoria.coletado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const titulo = `${def.titulo()} · ${itens.length} pessoa(s)`;
+    const sub = `Auditoria FCLM · ${auditoria.fc || ''} · retrato de ${quando}`;
+    const val = (fn, p) => String(fn(p) == null ? '' : fn(p)).trim() || '-';
+    const th = 'style="border:1px solid #c9d1db;padding:4px 8px;background:#eef2f6;text-align:left;"';
+    const td = 'style="border:1px solid #c9d1db;padding:4px 8px;"';
+    const html = `<p><strong>${escFclm(titulo)}</strong><br>${escFclm(sub)}</p>`
+        + `<table style="border-collapse:collapse;font-size:13px;"><thead><tr>${def.colunas.map(([c]) => `<th ${th}>${escFclm(c)}</th>`).join('')}</tr></thead>`
+        + `<tbody>${itens.map(p => `<tr>${def.colunas.map(([, fn]) => `<td ${td}>${escFclm(val(fn, p))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    const texto = [titulo, sub, '', def.colunas.map(([c]) => c).join('\t'),
+        ...itens.map(p => def.colunas.map(([, fn]) => val(fn, p)).join('\t'))].join('\n');
+    let ok = false;
+    try {
+        if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+            await navigator.clipboard.write([new ClipboardItem({
+                'text/html': new Blob([html], { type: 'text/html' }),
+                'text/plain': new Blob([texto], { type: 'text/plain' }),
+            })]);
+            ok = true;
+        }
+    } catch (e) { /* cai para a cópia de texto */ }
+    if (!ok) {
+        try { await navigator.clipboard.writeText(texto); ok = true; } catch (e) { ok = false; }
+    }
+    const original = 'Copiar para o Teams';
+    botao.textContent = ok ? `Copiado: ${itens.length} linha(s)` : 'Não deu para copiar';
+    botao.classList.toggle('ok', ok);
+    setTimeout(() => { botao.textContent = original; botao.classList.remove('ok'); }, 2500);
 }
 function linhaAuditoria(quem, detalhe, acoes) {
     return `<li class="tv-linha"><div class="tv-linha-txt"><div class="tv-linha-quem">${quem}</div>`
@@ -891,6 +947,13 @@ button.tv-kpi:hover { background: #f6f9fc; }
 .tv-lista summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid #6b7280; border-bottom: 1.6px solid #6b7280; transform: rotate(-45deg); margin-left: auto; transition: transform .15s; flex: none; }
 .tv-lista[open] summary::after { transform: rotate(45deg); }
 .tv-lista summary:hover .tv-lista-titulo { color: var(--primary); }
+.tv-copiar { flex: none; margin-left: 8px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid #c9d4e0; background: #fff;
+    color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
+.tv-copiar:hover { border-color: var(--primary); background: #f3f7fb; }
+.tv-copiar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tv-copiar.ok { color: #1b5e20; border-color: #9fd3ae; background: #eefaf1; }
+.tv-lista summary .tv-copiar { margin-left: auto; }
+.tv-lista summary:has(.tv-copiar)::after { margin-left: 8px; }
 .tv-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa3ae; flex: none; }
 .tv-dot-falta { background: #c4242a; }
 .tv-dot-alerta { background: #d97706; }
