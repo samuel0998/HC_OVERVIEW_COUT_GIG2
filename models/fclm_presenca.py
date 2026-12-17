@@ -490,7 +490,7 @@ def _resumo_hc(c):
 
 
 # ── Indicadores do Dashboard (dados validados do Tree) ─────────────────────
-STATUS_ESCALADOS = ("OPERACIONAL", "LS", "Ausência", "Ausencia", "VTO")
+STATUS_ESCALADOS = ("OPERACIONAL", "LS", "Ausência", "Ausencia")
 
 
 def _eh_pit(cargo):
@@ -500,11 +500,13 @@ def _eh_pit(cargo):
 def indicadores_presenca(colaboradores, auditoria, turno):
     """Presença do turno a partir da auditoria FCLM do Tree (auditar_presenca).
 
-    Escalados no turno = AA/PIT do turno com status OPERACIONAL, LS, Ausência ou
-    VTO. Cada um conta no SETOR DE ORIGEM (quem está em LS conta no setor de onde
+    Escalados (regra do usuário, 17/12/2026) = só quem PODERIA vir: AA/PIT do
+    turno OPERACIONAL - incluindo quem já foi para LS (operacional em outro
+    setor) e quem recebeu Ausência (era operacional e não veio). Férias,
+    Licença, VTO, Treinamento etc. ficam fora e aparecem em "fora da conta".
+    Cada um conta no SETOR DE ORIGEM (quem está em LS conta no setor de onde
     saiu). Presente = visto no FCLM; falta confirmada = status Ausência ou falta
     confirmada pelo login; a confirmar = falta só pelo nome (ou LS não visto).
-    VTO é folga combinada: fica fora da conta do attendance.
     HE confirmado = status VTE (ou VTE agendado) no turno. LS emprestado = status
     LS no turno, pelo setor de destino.
     """
@@ -522,6 +524,7 @@ def indicadores_presenca(colaboradores, auditoria, turno):
         })
 
     presentes = {"AA": 0, "PIT": 0}
+    fora = {}  # status que não entram nos escalados (Férias, Licença, VTO...)
     faltas_lista, a_confirmar_lista, he_lista, ls_lista = [], [], [], []
     for c in colaboradores:
         if (c.cargo or "").strip().upper() not in CARGOS_AUDITADOS:
@@ -540,13 +543,13 @@ def indicadores_presenca(colaboradores, auditoria, turno):
                              "area_origem": c.vte_area_origem or "", "turno_origem": c.vte_turno_origem or ""})
             continue
         if c.status not in STATUS_ESCALADOS:
+            fora[c.status or "Sem status"] = fora.get(c.status or "Sem status", 0) + 1
+            if c.status == "VTO":
+                setor(c.area)["vto"] += 1
             continue
 
         origem = (c.ls_area_origem or c.area) if c.status == "LS" else c.area
         s = setor(origem)
-        if c.status == "VTO":
-            s["vto"] += 1
-            continue
         s["escalados"] += 1
         if c.status == "LS":
             s["ls_saiu"] += 1
@@ -590,7 +593,8 @@ def indicadores_presenca(colaboradores, auditoria, turno):
 
     return {
         "turno": turno,
-        "turno_total": {**tot, "attendance": pct(tot["presentes"], tot["escalados"]),
+        "turno_total": {**tot, "fora": dict(sorted(fora.items(), key=lambda x: -x[1])),
+                        "attendance": pct(tot["presentes"], tot["escalados"]),
                         "attendance_confirmado": pct(tot["escalados"] - tot["faltas"], tot["escalados"])},
         "presentes": {**presentes, "total": presentes["AA"] + presentes["PIT"],
                       "he_aa": sum(1 for h in he_lista if h["cargo_grupo"] == "AA" and not h["agendado"]),

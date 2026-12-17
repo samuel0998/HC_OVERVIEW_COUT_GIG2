@@ -26,6 +26,8 @@ class IndicadoresPresencaTest(unittest.TestCase):
             _hc(9, "OUTBOUND"),                                  # presente
             _hc(10, "OUTBOUND", turno="RED DAY"),               # outro turno: fora
             _hc(11, "OUTBOUND", cargo="Analista"),               # outro cargo: fora
+            _hc(12, "INBOUND", status="Férias"),                 # não poderia vir: fora
+            _hc(13, "OUTBOUND", status="Licença"),               # não poderia vir: fora
         ]
         self.auditoria = {
             "por_id": {1: {"presente": True}, 2: {"presente": True}, 7: {"presente": True},
@@ -41,6 +43,7 @@ class IndicadoresPresencaTest(unittest.TestCase):
         self.assertEqual((t["escalados"], t["presentes"], t["faltas"], t["a_confirmar"], t["vto"]), (7, 4, 2, 1, 1))
         self.assertEqual(t["attendance"], round(4 * 100 / 7, 1))
         self.assertEqual(t["he"], 1)
+        self.assertEqual(t["fora"], {"VTO": 1, "Férias": 1, "Licença": 1})
 
     def test_attendance_por_setor_conta_ls_na_origem(self):
         s = {x["setor"]: x for x in self.r["setores"]}

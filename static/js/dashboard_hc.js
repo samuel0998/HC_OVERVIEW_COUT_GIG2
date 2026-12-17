@@ -5,6 +5,17 @@ const AZUL = "#0a4c78";
 const TONS = ["#0a4c78", "#4f7fa3", "#93b2cb", "#c9d9e6", "#5b6472", "#9aa3ae"];
 const PALETTE = { blue: AZUL, navy: "#062f4b", pink: "#93b2cb", slate: "#9aa3ae" };
 const STATUS_COLORS = { "OPERACIONAL": AZUL, "Ausência": "#c4242a", "OFF": "#9aa3ae" };
+// Turno: DAY = tom claro, NIGHT = tom escuro da cor da escala.
+const TURNO_CORES = {
+  "BLUE DAY":   { cor: "#8bb8e8", texto: "#0b2a47" },
+  "BLUE NIGHT": { cor: "#1f4e79", texto: "#ffffff" },
+  "RED DAY":    { cor: "#f19a9a", texto: "#4a0d0d" },
+  "RED NIGHT":  { cor: "#9b1c1c", texto: "#ffffff" },
+  "ADM":        { cor: "#b8c0ca", texto: "#111827" },
+};
+const corTurno = (t) => (TURNO_CORES[(t || "").toUpperCase()] || { cor: "#4f7fa3" }).cor;
+// Mesma cor com transparência (PIT ao lado do Associado no mesmo turno).
+const corTurnoClara = (t) => corTurno(t) + "8c";
 const LC_LEVEL_COLORS = { "LC1": "#c9d9e6", "LC3": "#93b2cb", "LC5": "#4f7fa3", "EXPERT": "#0a4c78", "Sem informacao": "#dfe4ea" };
 
 if (window.Chart) {
@@ -225,7 +236,7 @@ function renderGrouped(id, mapa, series, serieColors, clickFn) {
   const datasets = series.map((name, i) => ({
     label: name,
     data: labels.map(l => mapa[l][name] || 0),
-    backgroundColor: serieColors[i],
+    backgroundColor: typeof serieColors[i] === "function" ? labels.map(serieColors[i]) : serieColors[i],
     borderRadius: 3, maxBarThickness: 28,
   }));
 
@@ -240,7 +251,15 @@ function renderGrouped(id, mapa, series, serieColors, clickFn) {
       maintainAspectRatio: false,
       layout: { padding: { top: 20, right: 8 } },
       plugins: {
-        legend: { position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 10, font: { size: 12 } } }
+        legend: { position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 10, font: { size: 12 },
+          generateLabels(chart) {
+            return chart.data.datasets.map((ds, i) => {
+              const bg = Array.isArray(ds.backgroundColor) ? ds.backgroundColor[0] : ds.backgroundColor;
+              const porTurno = typeof serieColors[i] === "function";
+              const amostra = porTurno ? (serieColors[i] === corTurnoClara ? "#5b647280" : (serieColors[i] === corTurno ? "#5b6472" : bg)) : bg;
+              return { text: ds.label, fillStyle: amostra, strokeStyle: amostra, lineWidth: 0, hidden: !chart.isDatasetVisible(i), datasetIndex: i };
+            });
+          } } }
       },
       scales: {
         y: { suggestedMax: paddedMax(allValues), grid: { color: "#eef1f5" }, ticks: { color: "#5b6472" } },
@@ -264,6 +283,11 @@ function renderPills(containerId, valores, campo) {
     const btn = document.createElement("button");
     btn.className = "filter-pill" + (filtros[campo].includes(v) ? " active" : "");
     btn.textContent = v;
+    if (campo === "turno" && TURNO_CORES[v]) {
+      const dot = document.createElement("i");
+      dot.className = "db-dot"; dot.style.background = corTurno(v);
+      btn.prepend(dot);
+    }
     btn.title = "Ctrl+clique para selecionar vários";
     btn.onclick = (e) => {
       const multi = e.ctrlKey || e.metaKey;
@@ -345,7 +369,7 @@ async function carregarDashboard() {
   // ── Associados e PITs por turno ─────────────────────────────
   renderGrouped("chartAssociados", data.associados_e_pits,
     ["Associado", "PIT"],
-    [AZUL, "#93b2cb"],
+    [corTurno, corTurnoClara],
     (turno, cargo) => {
       window.location.href = listUrl({ turno, cargo });
     }
@@ -354,7 +378,7 @@ async function carregarDashboard() {
   // ── HC por Turno (doughnut) ─────────────────────────────────
   const turnoLabels = Object.keys(data.por_turno);
   const turnoVals   = Object.values(data.por_turno);
-  renderBarV("chartTurno", turnoLabels, turnoVals, AZUL, (label) => {
+  renderBarV("chartTurno", turnoLabels, turnoVals, turnoLabels.map(corTurno), (label) => {
     window.location.href = listUrl({ turno: label });
   });
 
@@ -369,7 +393,7 @@ async function carregarDashboard() {
   // ── HC Operacional por Turno (grouped) ──────────────────────
   renderGrouped("chartOperacionalTurno", data.operacional_por_turno,
     ["Analista", "Associado", "PIT"],
-    ["#5b6472", AZUL, "#93b2cb"],
+    [() => "#c2c8d0", corTurno, corTurnoClara],
     (turno, cargo) => {
       window.location.href = listUrl({ turno, cargo, status: "OPERACIONAL" });
     }
@@ -400,7 +424,7 @@ async function carregarDashboard() {
   const lcTurnoLabels = Object.keys(lc.por_turno || {});
   const lcTurnoVals = Object.values(lc.por_turno || {});
   renderBarV("chartLCTurno", lcTurnoLabels, lcTurnoVals,
-    AZUL,
+    lcTurnoLabels.map(corTurno),
     (label) => { window.location.href = lcListUrl({ turno: label }); }
   );
 
@@ -463,7 +487,10 @@ function idadeTexto(min) {
 
 function renderTurnos(turnos, atual) {
   const el = document.getElementById("dbTurnos");
-  el.innerHTML = turnos.map(t => `<button type="button" aria-pressed="${t === atual}" data-turno="${esc(t)}">${esc(t)}</button>`).join("");
+  el.innerHTML = turnos.map(t => {
+    const c = TURNO_CORES[t] || { cor: AZUL, texto: "#fff" };
+    return `<button type="button" aria-pressed="${t === atual}" data-turno="${esc(t)}" style="--t-cor:${c.cor};--t-texto:${c.texto}"><i class="db-dot"></i>${esc(t)}</button>`;
+  }).join("");
   el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
     if (b.dataset.turno !== turnoPresenca) carregarPresenca(b.dataset.turno);
   }));
@@ -526,7 +553,8 @@ function renderPresenca(d) {
   const partes = [`<b>${fmtN(t.presentes)}</b> de ${plural(t.escalados, "escalado", "escalados")} presentes`];
   partes.push(t.faltas ? `<span class="db-falta">${plural(t.faltas, "falta confirmada", "faltas confirmadas")}</span>` : "nenhuma falta confirmada");
   if (t.a_confirmar) partes.push(`<span class="db-alerta">${fmtN(t.a_confirmar)} a confirmar</span>`);
-  if (t.vto) partes.push(`${plural(t.vto, "VTO", "VTOs")} fora da conta`);
+  const fora = Object.entries(t.fora || {}).map(([st, n]) => `${fmtN(n)} ${st === "VTO" ? "VTO" : st.toLowerCase()}`);
+  if (fora.length) partes.push(`fora da conta: ${esc(fora.join(", "))}`);
   document.getElementById("dbAttDetalhe").innerHTML = partes.join(" · ");
 
   const p = d.presentes;
