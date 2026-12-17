@@ -113,10 +113,25 @@ function escFclm(s) {
 }
 // Falta só vale confirmada pelo LOGIN (Verificar turno). "Só pelo nome" quer
 // dizer que o nome não casou no retrato - a pessoa pode estar processando.
-function faltasConfirmadas() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte === 'login'); }
-function faltasAConfirmar() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte !== 'login'); }
+// Quem a ficha AO VIVO mostrou trabalhando (no relógio ou com bipe hoje) sai
+// das faltas neste navegador até o fim do dia - vale mais que o retrato.
+function chaveAoVivo() { return 'fclm_vivo_' + new Date().toLocaleDateString('sv-SE'); }
+function presentesAoVivo() { try { return JSON.parse(localStorage.getItem(chaveAoVivo()) || '{}'); } catch (e) { return {}; } }
+function marcarPresenteAoVivo(id, info) {
+    const m = presentesAoVivo();
+    m[String(id)] = info;
+    try { localStorage.setItem(chaveAoVivo(), JSON.stringify(m)); } catch (e) { /* ignore */ }
+}
+function naoFaltouAoVivo(f) { return !!presentesAoVivo()[String(f.id)]; }
+function faltasConfirmadas() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte === 'login' && !naoFaltouAoVivo(f)); }
+function faltasAConfirmar() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte !== 'login' && !naoFaltouAoVivo(f)); }
 function auditoriaDe(item) {
-    return (auditoriaLigada && auditoria && auditoria.disponivel) ? (auditoria.por_id[String(item.id)] || null) : null;
+    const a = (auditoriaLigada && auditoria && auditoria.disponivel) ? (auditoria.por_id[String(item.id)] || null) : null;
+    if (a && !a.presente) {
+        const vivo = presentesAoVivo()[String(item.id)];
+        if (vivo) return Object.assign({}, a, { presente: true, fonte: 'ao vivo', setor_fclm: vivo.setor || '', processo: vivo.processo || '', funcao: vivo.funcao || '' });
+    }
+    return a;
 }
 function auditoriaCardHtml(item) {
     const a = auditoriaDe(item);
@@ -491,7 +506,8 @@ function abrirFicha(e, id) {
     const item = acharItem(id) || pessoaAuditoria(id);
     if (!item) return;
     fichaItem = item;
-    const a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(id)] || null) : null;
+    let a = (auditoria && auditoria.disponivel) ? (auditoria.por_id[String(id)] || null) : null;
+    if (a && !a.presente && presentesAoVivo()[String(id)]) a = auditoriaDe({ id }) || a;
     document.getElementById('fichaFoto').innerHTML = `<span>${escFclm(iniciais(item.nome_completo))}</span>`;
     document.getElementById('fichaNome').textContent = item.nome_completo;
     document.getElementById('fichaSub').innerHTML =
@@ -515,7 +531,7 @@ function abrirFicha(e, id) {
         titulo.textContent = `FCLM (retrato de ${new Date(auditoria.coletado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})`;
         const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
         fclm.innerHTML = a.presente ? kv([
-            ['Presença', '<span class="ficha-ok">presente</span>' + (a.fonte === 'login' ? ' · confirmado pelo login' : ' · casado pelo nome')],
+            ['Presença', '<span class="ficha-ok">presente</span>' + (a.fonte === 'login' ? ' · confirmado pelo login' : a.fonte === 'ao vivo' ? ` · confirmado ao vivo às ${escFclm((presentesAoVivo()[String(id)] || {}).quando || '')}` : ' · casado pelo nome')],
             ['Setor', escFclm(a.setor_fclm)],
             ['Processo ♦ função', proc],
             ['Rate', (typeof a.uph === 'number' && a.uph > 0) ? `<strong>${a.uph.toFixed(1)} UPH</strong>` : ''],
@@ -620,6 +636,19 @@ function renderFichaVivo(res) {
     const l = d.links || {};
     h += `<p class="ficha-muted" style="margin-top:8px;">Fonte: ${escFclm(res.via || 'FCLM')} · ${l.time_details ? `<a href="${escFclm(l.time_details)}" target="_blank" rel="noopener">Abrir Time Details</a>` : ''}${l.activity_details ? ` · <a href="${escFclm(l.activity_details)}" target="_blank" rel="noopener">Abrir Activity Details</a>` : ''}</p>`;
     box.innerHTML = h;
+    // Ao vivo mostrou atividade: tira das faltas (o retrato/nome pode ter errado).
+    const id = fichaItem && fichaItem.id;
+    const naFalta = id && auditoria && auditoria.disponivel && (auditoria.faltas || []).some(f => Number(f.id) === Number(id));
+    if (naFalta && (d.no_relogio || b) && !presentesAoVivo()[String(id)]) {
+        marcarPresenteAoVivo(id, {
+            setor: '', processo: up ? up.proc : '', funcao: up ? up.fn : '',
+            quando: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        });
+        document.getElementById('fichaFclm').innerHTML = `<div style="grid-column:1/-1;" class="ficha-ok">Presente: confirmado ao vivo agora`
+            + `${d.no_relogio ? ' (no relógio' : ' ('}${b ? (d.no_relogio ? ', ' : '') + 'último bipe há ' + b.min_atras + ' min' : ''}). Saiu da lista de faltas.</div>`;
+        renderizarPainelAuditoria();
+        renderizarBoard();
+    }
     // Sem bipe hoje não é HE nem VTE: tira o botão de VTE da ficha.
     if (!b) {
         document.querySelectorAll('#fichaFclm .fclm-acoes button').forEach(btn => {

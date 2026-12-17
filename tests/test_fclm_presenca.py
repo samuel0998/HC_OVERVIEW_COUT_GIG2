@@ -102,6 +102,23 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
         self.assertTrue(r["por_id"][2]["he"])
 
+    def test_sobrenome_cortado_pelo_fclm_casa(self):
+        hc = [_hc(1, "Jessica Fernanda Duarte dos Santos", "INBOUND", turno="RED DAY", login="wfernaje"),
+              _hc(2, "Jessica Fernanda Duarte Sampaio", "OUTBOUND", turno="RED DAY", login="jsampaio")]
+        fclm = [{"nome": "FERNANDA DUARTE DOS SA,JESSICA", "setor": "Inbound", "processo": "Each-Receive"}]
+        r = auditar_presenca(hc, fclm, "RED DAY")
+        # "SA" é começo de SANTOS e de SAMPAIO: empate, ninguém casa (não chuta).
+        self.assertEqual(len(r["fclm_sem_hc"]), 1)
+        r = auditar_presenca(hc[:1], fclm, "RED DAY")
+        self.assertEqual(r["fclm_sem_hc"], [])
+        self.assertTrue(r["por_id"][1]["presente"])
+
+    def test_corte_so_vale_para_uma_palavra(self):
+        hc = [_hc(1, "Marcos Antonio Silva", "INBOUND", login="masilva")]
+        fclm = [{"nome": "SI,MA ANTONIO", "setor": "Inbound"}]
+        r = auditar_presenca(hc, fclm, "BLUE DAY")
+        self.assertEqual(len(r["fclm_sem_hc"]), 1)
+
     def test_he_exige_producao_no_dia(self):
         """Sem processo lançado (só Time on Task), processo Time on Task ou
         nenhum bipe hoje: fica fora da HE (e sem VTE). bipes_hoje None = não

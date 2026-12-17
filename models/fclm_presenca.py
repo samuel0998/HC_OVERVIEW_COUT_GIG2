@@ -260,12 +260,26 @@ def _contido_aproximado(menor, maior):
     if len(menor) < 2:
         return False
     livres = list(maior)
+    cortes = 0
     for t in sorted(menor, key=len, reverse=True):
         par = next((x for x in livres if x == t), None) or next((x for x in livres if _uma_letra_de_diferenca(t, x)), None)
+        if par is None and cortes == 0:
+            # O FCLM corta o sobrenome no limite do campo: "FERNANDA DUARTE DOS
+            # SA,JESSICA" = "... dos SANTOS". Aceita UMA palavra cortada (início
+            # igual, 2+ letras) por nome.
+            par = next((x for x in livres if _cortado(t, x)), None)
+            if par is not None:
+                cortes += 1
         if par is None:
             return False
         livres.remove(par)
     return True
+
+
+def _cortado(a, b):
+    """Uma palavra é o começo da outra (nome truncado), com 2+ letras."""
+    curto, longo = (a, b) if len(a) <= len(b) else (b, a)
+    return len(curto) >= 2 and len(curto) < len(longo) and longo.startswith(curto)
 
 
 def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
