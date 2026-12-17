@@ -1526,8 +1526,10 @@ def tree_data():
     if turno not in TURNOS:
         turno = "BLUE DAY"
 
+    # VTE também: está trabalhando neste turno (HE), no setor de destino - e
+    # pode ser VTE em cima de um LS (status_extra).
     colaboradores = HCGig2.query.filter(
-        HCGig2.status.in_(["OPERACIONAL", "Treinamento", "Ausência", "LS"]),
+        HCGig2.status.in_(["OPERACIONAL", "Treinamento", "Ausência", "LS", "VTE"]),
         or_(HCGig2.turno == turno, HCGig2.turno == "ADM"),
     ).order_by(HCGig2.nome_completo.asc()).all()
 
@@ -2306,6 +2308,24 @@ def retornar_ls_antecipado(item_id):
         return jsonify({"erro": "Sem permissão para retornar colaboradores de LS."}), 403
 
     colaborador = HCGig2.query.get_or_404(item_id)
+    if colaborador.ls_por_baixo() and not colaborador.ls_site_origem:
+        # VTE em cima de LS: encerra só o LS. O VTE segue e, quando acabar, a
+        # pessoa vai direto para a origem do LS.
+        vte_origem_ant = (colaborador.vte_area_origem, colaborador.vte_turno_origem)
+        colaborador.vte_area_origem = colaborador.ls_area_origem or colaborador.vte_area_origem
+        colaborador.vte_turno_origem = colaborador.ls_turno_origem or colaborador.vte_turno_origem
+        ls_ticket_id_ant = colaborador.ls_ticket_id
+        colaborador.limpar_retorno_ls()
+        _registrar(
+            "retorno_ls", colaborador,
+            (f"Retorno manual do LS #{ls_ticket_id_ant or 'manual'} durante um VTE: o VTE continua e, ao acabar, "
+             f"volta para {colaborador.vte_area_origem or '-'} / {colaborador.vte_turno_origem or '-'}"),
+            dados_ant=json.dumps({"vte_area_origem": vte_origem_ant[0] or "", "vte_turno_origem": vte_origem_ant[1] or ""}),
+            dados_nov=json.dumps({"vte_area_origem": colaborador.vte_area_origem or "", "vte_turno_origem": colaborador.vte_turno_origem or ""}),
+        )
+        db.session.commit()
+        return jsonify({"mensagem": "LS encerrado. O VTE continua e, quando acabar, volta para o setor de origem.",
+                        "item": colaborador.to_dict()})
     if colaborador.status != "LS":
         return jsonify({"erro": "Este colaborador não está em LS."}), 400
 
@@ -4774,7 +4794,10 @@ def aplicar_status_auditoria_fclm(item_id):
     tipo = (data.get("acao") or "").strip().upper()
     if tipo not in ("VTE", "VTO"):
         return jsonify({"erro": "Ação inválida (use VTE ou VTO)."}), 400
-    if hc.status in ("LS", "Licença", "Férias", "Desligado") or getattr(hc, "ls_site_origem", None):
+    # VTE pode entrar em cima de um LS do mesmo site (HE + emprestado no dia):
+    # o LS fica guardado e volta quando o VTE acabar. VTO em LS continua bloqueado.
+    ls_por_baixo = tipo == "VTE" and hc.status == "LS" and not getattr(hc, "ls_site_origem", None)
+    if not ls_por_baixo and (hc.status in ("LS", "Licença", "Férias", "Desligado") or getattr(hc, "ls_site_origem", None)):
         return jsonify({"erro": f"{hc.nome_completo} está com status {hc.status}; ajuste no List antes."}), 409
     if hc.status in ("VTE", "VTO") or hc.status_agendado in ("VTE", "VTO"):
         return jsonify({"erro": "O colaborador já possui um VTE/VTO ativo ou agendado."}), 409
@@ -4812,11 +4835,15 @@ def aplicar_status_auditoria_fclm(item_id):
     if tipo == "VTE":
         descricao += (f"; setor/escala: {hc.vte_area_origem or '-'} / {hc.vte_turno_origem or '-'}"
                       f" → {hc.area or '-'} / {hc.turno or '-'}")
-    descricao += f"; retorno automático para OPERACIONAL em {fim_local.strftime('%d/%m/%Y %H:%M')}"
+    volta = "LS" if ls_por_baixo else "OPERACIONAL"
+    if ls_por_baixo:
+        descricao += f"; em cima do LS (origem {hc.ls_area_origem or '-'} / {hc.ls_turno_origem or '-'})"
+    descricao += f"; retorno automático para {volta} em {fim_local.strftime('%d/%m/%Y %H:%M')}"
     _registrar("edicao_status", hc, descricao, dados_ant=dados_ant,
                dados_nov=json.dumps(_dados_status_temporario(hc)))
     db.session.commit()
-    return jsonify({"mensagem": f"{tipo} aplicado para {hc.nome_completo}. Volta para OPERACIONAL em "
+    return jsonify({"mensagem": f"{tipo} aplicado para {hc.nome_completo}"
+                                f"{' (continua em LS por baixo)' if ls_por_baixo else ''}. Volta para {volta} em "
                                 f"{fim_local.strftime('%d/%m %H:%M')}.", "colaborador": hc.to_dict()})
 
 

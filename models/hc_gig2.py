@@ -183,6 +183,12 @@ class HCGig2(db.Model):
 
         return False
 
+    def ls_por_baixo(self):
+        """VTE aplicado em cima de um LS (pedido do usuário: a pessoa pode estar
+        em HE e emprestada ao mesmo tempo). O status é VTE e os dados do LS
+        continuam guardados - quando o VTE acaba, volta para o LS."""
+        return self.status == "VTE" and bool(self.ls_area_origem or self.ls_retorno_data or self.ls_retorno_em)
+
     def limpar_retorno_ls(self):
         self.ls_retorno_data = None
         self.ls_retorno_em = None
@@ -222,7 +228,14 @@ class HCGig2(db.Model):
         self._ativar_status_agendado(hoje, agora)
 
         retorno_ls_chegou = self._retorno_ls_no_prazo(hoje, agora)
-        if retorno_ls_chegou and not self.ls_site_origem:
+        if retorno_ls_chegou and not self.ls_site_origem and self.status == "VTE":
+            # LS venceu durante um VTE: não mexe no setor/escala do VTE; quando
+            # o VTE acabar, a pessoa vai direto para a origem do LS.
+            self.vte_area_origem = self.ls_area_origem or self.vte_area_origem
+            self.vte_turno_origem = self.ls_turno_origem or self.vte_turno_origem
+            self.limpar_retorno_ls()
+            alterou_bloqueios = True
+        elif retorno_ls_chegou and not self.ls_site_origem:
             # Empréstimo cruzado (ls_site_origem preenchido) não é tratado aqui:
             # o retorno exige mover o cadastro de volta pro banco de origem, o
             # que este método não tem como fazer sozinho (ver
@@ -235,10 +248,11 @@ class HCGig2(db.Model):
             alterou_bloqueios = True
 
         if self.status in ("VTE", "VTO") and self.status_temporario_fim and agora >= self.status_temporario_fim:
+            volta_para_ls = self.ls_por_baixo()
             if self.status == "VTE":
                 self.area = self.vte_area_origem or self.area
                 self.turno = self.vte_turno_origem or self.turno
-            self.status = "OPERACIONAL"
+            self.status = "LS" if volta_para_ls else "OPERACIONAL"
             alterou_bloqueios = self.limpar_status_temporario() or alterou_bloqueios
 
         if self.status == "Treinamento":
@@ -296,6 +310,8 @@ class HCGig2(db.Model):
             "turno": self.turno or "",
             "status": self.status,
             "status_agendado": self.status_agendado or "",
+            # Segundo status do dia (VTE em cima de LS): mostrado lado a lado.
+            "status_extra": "LS" if self.ls_por_baixo() else "",
             "off_origem": self.off_origem or "",
             "treinamento_inicio_em": self.treinamento_inicio_em.strftime("%Y-%m-%d") if self.treinamento_inicio_em else None,
             "pendente_transferencia_origem": self.pendente_transferencia_origem or "",

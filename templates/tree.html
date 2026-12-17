@@ -102,7 +102,13 @@ let draggedId = null;
 let draggedTurno = null;
 let draggedAreaOrigem = null;
 
-const STATUS_BADGE_CLASS = { OPERACIONAL: 'operacional', 'Treinamento': 'treinamento', 'Ausência': 'ausencia', 'LS': 'ls' };
+const STATUS_BADGE_CLASS = { OPERACIONAL: 'operacional', 'Treinamento': 'treinamento', 'Ausência': 'ausencia', 'LS': 'ls', 'VTE': 'vte' };
+// Os dois status do dia lado a lado (VTE em cima de LS).
+function badgesStatus(item) {
+    const b = item.status !== 'OPERACIONAL' ? `<span class="badge ${STATUS_BADGE_CLASS[item.status] || 'operacional'}">${escFclm(item.status)}</span>` : '';
+    const extra = item.status_extra ? `<span class="badge ${STATUS_BADGE_CLASS[item.status_extra] || 'operacional'}" title="${escFclm(item.status_extra)} continua por baixo: volta quando o ${escFclm(item.status)} acabar">${escFclm(item.status_extra)}</span>` : '';
+    return (b || extra) ? `<span class="tv-badges">${b}${extra}</span>` : '';
+}
 
 // ── Auditoria FCLM: mostra o que o FCLM vê; o status só muda pelos botões (com confirmação) ──
 let auditoriaLigada = false;
@@ -550,7 +556,8 @@ function abrirFicha(e, id) {
     document.getElementById('fichaFoto').innerHTML = `<span>${escFclm(iniciais(item.nome_completo))}</span>`;
     document.getElementById('fichaNome').textContent = item.nome_completo;
     document.getElementById('fichaSub').innerHTML =
-        `${escFclm(item.cargo_exibicao || item.cargo || '')}${item.login ? ' · ' + escFclm(item.login) : ''} · <span class="badge ${STATUS_BADGE_CLASS[item.status] || 'operacional'}">${escFclm(item.status)}</span>`;
+        `${escFclm(item.cargo_exibicao || item.cargo || '')}${item.login ? ' · ' + escFclm(item.login) : ''} · <span class="badge ${STATUS_BADGE_CLASS[item.status] || 'operacional'}">${escFclm(item.status)}</span>`
+        + (item.status_extra ? ` <span class="badge ${STATUS_BADGE_CLASS[item.status_extra] || 'operacional'}">${escFclm(item.status_extra)}</span>` : '');
     document.getElementById('fichaHC').innerHTML = kv([
         ['Área', escFclm(item.area || 'Sem área')],
         ['Turno', escFclm(item.turno)],
@@ -720,7 +727,7 @@ function cardHtml(item, area) {
         : '<span class="tree-card-tag" title="O nome não casou no retrato; confirme pelo login">Falta? (só nome)</span>');
     if (auditoriaItem && auditoriaItem.ls_detectado) extras.push('<span class="tree-card-tag fclm-tag-ls">LS FCLM</span>');
     if (auditoriaItem && auditoriaItem.he) extras.push(`<span class="tree-card-tag fclm-tag-ls" title="Fim do turno ${escFclm(auditoriaItem.fim_turno)}">HE FCLM</span>`);
-    const retornarBtn = (item.status === 'LS' && podeMover)
+    const retornarBtn = ((item.status === 'LS' || item.status_extra === 'LS') && podeMover)
         ? `<button type="button" class="link-btn" onclick="treeRetornarLS(event, ${item.id})">Retornar agora</button>`
         : '';
     return `
@@ -730,7 +737,7 @@ function cardHtml(item, area) {
              ondragend="treeDragEnd(event)">
         <div class="tree-card-top">
             <strong>${item.nome_completo}</strong>
-            ${item.status !== 'OPERACIONAL' ? `<span class="badge ${badgeCls}">${item.status}</span>` : ''}
+            ${badgesStatus(item)}
         </div>
         <div class="tree-card-meta">${item.cargo_exibicao || ''}${item.login ? ' · ' + item.login : ''}</div>
         ${extras.length ? `<div class="tree-card-extras">${extras.join('')}</div>` : ''}
@@ -1166,6 +1173,9 @@ button.tv-kpi:hover { background: #f6f9fc; }
 .tree-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .tree-card-top strong { font-size: 13px; line-height: 1.35; color: #111827; font-weight: 600; }
 .tree-card-top .badge { flex: none; font-size: 11px; }
+.tv-badges { display: inline-flex; gap: 4px; flex: none; }
+.tree-card.st-vte::before { background: #1d4ed8; }
+.st-vte.tv-comp-seg { background: #1d4ed8; }
 .tree-card-meta { margin-top: 2px; font-size: 12px; color: #5b6472; }
 .tree-card-extras { margin-top: 8px; display: flex; gap: 4px; flex-wrap: wrap; }
 .tree-card-tag { font-size: 11px; color: #4b5563; background: #f1f4f8; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }

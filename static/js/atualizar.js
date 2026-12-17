@@ -170,7 +170,7 @@ function renderTabela() {
         : (item.status_agendado === "Desligado" ? item.data_desligamento : item.data_inicio_licenca);
       agendado = `<div class="scheduled-note">🕐 ${item.status_agendado} agendado(a) para ${formatarDataBR(dataRef) || "data indefinida"}</div>`;
     } else if ((item.status === "VTE" || item.status === "VTO") && item.status_temporario_fim) {
-      agendado = `<div class="scheduled-note">🕐 Retorno automático: ${formatarDataBR(item.status_temporario_fim)}</div>`;
+      agendado = `<div class="scheduled-note">🕐 Retorno automático${item.status_extra ? " para " + item.status_extra : ""}: ${formatarDataBR(item.status_temporario_fim)}</div>`;
     }
     if (item.ls_retorno_data) {
       const retorno = formatarDataBR(item.ls_retorno_em || item.ls_retorno_data);
@@ -187,7 +187,7 @@ function renderTabela() {
       <td>${item.area  || "-"}</td>
       <td>${item.turno || "-"}</td>
       <td>${item.agencia || "-"}</td>
-      <td><span class="badge ${sc}">${item.status}</span>${agendado}</td>
+      <td><span class="badge ${sc}">${item.status}</span>${item.status_extra ? ` <span class="badge ${String(item.status_extra).toLowerCase()}" title="${item.status_extra} continua por baixo: volta quando o ${item.status} acabar">${item.status_extra}</span>` : ""}${agendado}</td>
       <td class="td-comment">${comentario}</td>
       <td>
         <button class="btn btn-sm" onclick="abrirEdicao(${item.id})">Editar</button>
