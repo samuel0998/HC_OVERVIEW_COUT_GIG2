@@ -508,7 +508,6 @@ function celulaNum(v, classe) {
 function linhaSetor(s, total) {
   const att = s.attendance;
   const mov = [];
-  if (s.ls_saiu) mov.push(`−${s.ls_saiu} LS`);
   if (s.ls_entrou) mov.push(`+${s.ls_entrou} LS`);
   if (s.he) mov.push(`+${s.he} HE`);
   const tag = total ? "td" : "td";
@@ -553,7 +552,7 @@ function renderPresenca(d) {
   const partes = [`<b>${fmtN(t.presentes)}</b> de ${plural(t.escalados, "escalado", "escalados")} presentes`];
   partes.push(t.faltas ? `<span class="db-falta">${plural(t.faltas, "falta confirmada", "faltas confirmadas")}</span>` : "nenhuma falta confirmada");
   if (t.a_confirmar) partes.push(`<span class="db-alerta">${fmtN(t.a_confirmar)} a confirmar</span>`);
-  const fora = Object.entries(t.fora || {}).map(([st, n]) => `${fmtN(n)} ${st === "VTO" ? "VTO" : st.toLowerCase()}`);
+  const fora = Object.entries(t.fora || {}).map(([st, n]) => `${fmtN(n)} ${["VTO", "LS", "OFF"].includes(st) ? st : st.toLowerCase()}`);
   if (fora.length) partes.push(`fora da conta: ${esc(fora.join(", "))}`);
   document.getElementById("dbAttDetalhe").innerHTML = partes.join(" · ");
 

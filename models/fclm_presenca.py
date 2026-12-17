@@ -490,7 +490,7 @@ def _resumo_hc(c):
 
 
 # ── Indicadores do Dashboard (dados validados do Tree) ─────────────────────
-STATUS_ESCALADOS = ("OPERACIONAL", "LS", "Ausência", "Ausencia")
+STATUS_ESCALADOS = ("OPERACIONAL",)
 
 
 def _eh_pit(cargo):
@@ -500,13 +500,11 @@ def _eh_pit(cargo):
 def indicadores_presenca(colaboradores, auditoria, turno):
     """Presença do turno a partir da auditoria FCLM do Tree (auditar_presenca).
 
-    Escalados (regra do usuário, 17/12/2026) = só quem PODERIA vir: AA/PIT do
-    turno OPERACIONAL - incluindo quem já foi para LS (operacional em outro
-    setor) e quem recebeu Ausência (era operacional e não veio). Férias,
-    Licença, VTO, Treinamento etc. ficam fora e aparecem em "fora da conta".
-    Cada um conta no SETOR DE ORIGEM (quem está em LS conta no setor de onde
-    saiu). Presente = visto no FCLM; falta confirmada = status Ausência ou falta
-    confirmada pelo login; a confirmar = falta só pelo nome (ou LS não visto).
+    Escalados (regra do usuário, 17/12/2026) = SÓ os AA/PIT do turno com status
+    OPERACIONAL - o mesmo número do gráfico "AA e PIT operacionais por turno".
+    LS, Ausência, Férias, Licença, VTO etc. não são escalados e aparecem em
+    "fora da conta". Presente = operacional visto no FCLM; falta confirmada =
+    operacional sem atividade no login; a confirmar = falta só pelo nome.
     HE confirmado = status VTE (ou VTE agendado) no turno. LS emprestado = status
     LS no turno, pelo setor de destino.
     """
@@ -542,23 +540,22 @@ def indicadores_presenca(colaboradores, auditoria, turno):
                              "agendado": c.status != "VTE",
                              "area_origem": c.vte_area_origem or "", "turno_origem": c.vte_turno_origem or ""})
             continue
+        if c.status == "LS":
+            # Emprestado: não é escalado (não está OPERACIONAL), mas trabalha no
+            # setor de destino - entra no "No setor agora" de lá.
+            origem = c.ls_area_origem or ""
+            setor(origem or c.area)["ls_saiu"] += 1
+            setor(c.area)["ls_entrou"] += 1
+            ls_lista.append({**resumo, "cargo_grupo": cargo, "visto": visto, "area_origem": origem})
         if c.status not in STATUS_ESCALADOS:
             fora[c.status or "Sem status"] = fora.get(c.status or "Sem status", 0) + 1
             if c.status == "VTO":
                 setor(c.area)["vto"] += 1
             continue
 
-        origem = (c.ls_area_origem or c.area) if c.status == "LS" else c.area
-        s = setor(origem)
+        s = setor(c.area)
         s["escalados"] += 1
-        if c.status == "LS":
-            s["ls_saiu"] += 1
-            setor(c.area)["ls_entrou"] += 1
-            ls_lista.append({**resumo, "cargo_grupo": cargo, "visto": visto, "area_origem": origem or ""})
-        if c.status in ("Ausência", "Ausencia"):
-            s["faltas"] += 1
-            faltas_lista.append({**resumo, "motivo": "Ausência aplicada"})
-        elif visto:
+        if visto:
             s["presentes"] += 1
             s["aa_presentes" if cargo == "AA" else "pit_presentes"] += 1
             presentes[cargo] += 1
@@ -567,7 +564,7 @@ def indicadores_presenca(colaboradores, auditoria, turno):
             faltas_lista.append({**resumo, "motivo": "sem atividade no login"})
         else:
             s["a_confirmar"] += 1
-            a_confirmar_lista.append({**resumo, "motivo": "LS não visto no FCLM" if c.status == "LS" else "só pelo nome"})
+            a_confirmar_lista.append({**resumo, "motivo": "só pelo nome"})
 
     def pct(p, e):
         return round(p * 100.0 / e, 1) if e else None
@@ -575,9 +572,9 @@ def indicadores_presenca(colaboradores, auditoria, turno):
     linhas = []
     for s in setores.values():
         s["attendance"] = pct(s["presentes"], s["escalados"])
-        # Quem está trabalhando no setor agora: os do setor que ficaram, mais quem
-        # veio de LS e de HE.
-        s["efetivo"] = s["presentes"] - s["ls_saiu"] + s["ls_entrou"] + s["he"]
+        # Quem está trabalhando no setor agora: operacionais presentes do setor,
+        # mais quem veio de LS e de HE (quem saiu de LS já não é operacional aqui).
+        s["efetivo"] = s["presentes"] + s["ls_entrou"] + s["he"]
         linhas.append(s)
     linhas.sort(key=lambda s: (-s["escalados"], s["setor"]))
 

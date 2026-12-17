@@ -30,7 +30,7 @@
     <div id="dbPresenca">
       <div class="db-resumo">
         <div class="db-att">
-          <span class="db-rotulo" title="Escalados = AA e PIT operacionais do turno (inclui quem está em LS e quem recebeu Ausência). Férias, Licença e VTO não entram.">Attendance do turno · só operacionais</span>
+          <span class="db-rotulo" title="Escalados = AA e PIT do turno com status OPERACIONAL (o mesmo número do gráfico de operacionais por turno). LS, Ausência, Férias, Licença e VTO não entram.">Attendance do turno · só operacionais</span>
           <strong id="dbAttTurno" class="db-att-valor">–</strong>
           <div class="db-barra" aria-hidden="true"><span id="dbAttBarra"></span></div>
           <p id="dbAttDetalhe" class="db-att-detalhe"></p>
@@ -56,7 +56,7 @@
                   <th scope="col" class="num">Faltas</th>
                   <th scope="col" class="num">A confirmar</th>
                   <th scope="col" class="db-col-att">Attendance</th>
-                  <th scope="col" class="num" title="Presentes do setor, menos quem saiu de LS, mais quem chegou de LS e HE">No setor agora</th>
+                  <th scope="col" class="num" title="Operacionais presentes do setor, mais quem chegou de LS e de HE">No setor agora</th>
                 </tr>
               </thead>
               <tbody id="dbSetores"></tbody>

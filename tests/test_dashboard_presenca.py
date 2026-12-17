@@ -2,7 +2,17 @@
 import unittest
 from types import SimpleNamespace
 
-from models.fclm_presenca import indicadores_presenca
+import json
+from unittest.mock import patch
+
+from flask import Flask
+
+from models import db
+from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, indicadores_presenca
+from models.hc_gig2 import HCGig2
+from models.turno_config import HCTurnoConfig
+from routes.fclm_presenca import fclm_bp
+from tests.test_tree import TreeTestBase
 
 
 def _hc(i, area, status="OPERACIONAL", cargo="Associado", turno="BLUE DAY", **extra):
@@ -37,46 +47,28 @@ class IndicadoresPresencaTest(unittest.TestCase):
         }
         self.r = indicadores_presenca(self.hc, self.auditoria, "BLUE DAY")
 
-    def test_attendance_do_turno(self):
+    def test_escalados_sao_so_os_operacionais(self):
         t = self.r["turno_total"]
-        # escalados: 1,2,3,4,5,7 (IN) + 9 (OUT) = 7; presentes 1,2,7,9 = 4
-        self.assertEqual((t["escalados"], t["presentes"], t["faltas"], t["a_confirmar"], t["vto"]), (7, 4, 2, 1, 1))
-        self.assertEqual(t["attendance"], round(4 * 100 / 7, 1))
+        # operacionais AA/PIT do BLUE DAY: 1,2,3,4,9 = 5; presentes 1,2,9
+        self.assertEqual((t["escalados"], t["presentes"], t["faltas"], t["a_confirmar"]), (5, 3, 1, 1))
+        self.assertEqual(t["attendance"], 60.0)
         self.assertEqual(t["he"], 1)
-        self.assertEqual(t["fora"], {"VTO": 1, "Férias": 1, "Licença": 1})
+        self.assertEqual(t["fora"], {"Ausência": 1, "VTO": 1, "LS": 1, "Férias": 1, "Licença": 1})
 
-    def test_attendance_por_setor_conta_ls_na_origem(self):
+    def test_no_setor_agora_soma_ls_e_he(self):
         s = {x["setor"]: x for x in self.r["setores"]}
-        self.assertEqual((s["INBOUND"]["escalados"], s["INBOUND"]["presentes"]), (6, 3))
-        self.assertEqual(s["INBOUND"]["ls_saiu"], 1)
+        self.assertEqual((s["INBOUND"]["escalados"], s["INBOUND"]["presentes"], s["INBOUND"]["ls_saiu"]), (4, 2, 1))
         self.assertEqual((s["OUTBOUND"]["ls_entrou"], s["OUTBOUND"]["he"]), (1, 1))
-        # OUTBOUND: 1 presente do setor + 1 LS que entrou + 1 HE
-        self.assertEqual(s["OUTBOUND"]["efetivo"], 3)
+        self.assertEqual(s["OUTBOUND"]["efetivo"], 3)  # 1 operacional + 1 LS que chegou + 1 HE
         self.assertEqual(s["INBOUND"]["efetivo"], 2)
 
     def test_presentes_por_cargo_he_e_ls(self):
         p = self.r["presentes"]
-        self.assertEqual((p["AA"], p["PIT"], p["total"], p["he_aa"]), (3, 1, 4, 1))
+        self.assertEqual((p["AA"], p["PIT"], p["total"], p["he_aa"]), (2, 1, 3, 1))
         self.assertEqual(self.r["ls"]["por_destino"], [{"setor": "OUTBOUND", "total": 1, "origens": {"INBOUND": 1}}])
         self.assertEqual(self.r["he"]["por_setor"], {"OUTBOUND": 1})
-        self.assertEqual([f["id"] for f in self.r["faltas"]], [3, 5])
+        self.assertEqual([f["id"] for f in self.r["faltas"]], [3])
         self.assertEqual([f["id"] for f in self.r["a_confirmar"]], [4])
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-import json  # noqa: E402
-from unittest.mock import patch  # noqa: E402
-
-from models import db  # noqa: E402
-from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno  # noqa: E402
-from routes.fclm_presenca import fclm_bp  # noqa: E402
-from flask import Flask  # noqa: E402
-from models.hc_gig2 import HCGig2  # noqa: E402
-from models.turno_config import HCTurnoConfig  # noqa: E402
-from tests.test_tree import TreeTestBase  # noqa: E402
 
 
 class RotaPresencaTest(unittest.TestCase):
@@ -116,8 +108,9 @@ class RotaPresencaTest(unittest.TestCase):
         d = self.client.get("/api/hc/dashboard/presenca?turno=BLUE DAY").get_json()
         self.assertTrue(d["disponivel"])
         t = d["turno_total"]
-        self.assertEqual((t["escalados"], t["presentes"], t["a_confirmar"]), (3, 2, 1))
-        self.assertEqual(d["presentes"]["AA"], 2)
+        self.assertEqual((t["escalados"], t["presentes"], t["a_confirmar"]), (2, 1, 1))
+        self.assertEqual(t["fora"], {"LS": 1})
+        self.assertEqual(d["presentes"]["AA"], 1)
         self.assertEqual(d["ls"]["por_destino"][0]["setor"], "OUTBOUND")
 
     def test_sem_retrato_responde_sem_dados(self):
