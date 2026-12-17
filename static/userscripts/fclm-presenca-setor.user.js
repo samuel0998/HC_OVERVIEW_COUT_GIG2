@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.5
+// @version      1.6.6
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -606,6 +606,18 @@
       if (cfg.hcAuto) enviarComStatus();
     } catch (e) { setSt(`<span class="bad">Erro: ${esc(e.message)}</span> · ${wTxt}`); }
     finally { busy = false; }
+    verificacaoAutomatica();
+  }
+  // Com o envio automatico ligado, roda o "Verificar turno" (login a login) a
+  // cada VERIF_AUTO_MIN: falta so' vale no HC se for confirmada pelo login - o
+  // nome do retrato as vezes nao casa e a pessoa esta processando.
+  const VERIF_AUTO_MIN = 30;
+  function verificacaoAutomatica() {
+    if (!cfg.hcAuto || busy) return;
+    const ultima = Number(GM_getValue('fclmVerifAutoUltima', 0)) || 0;
+    if (Date.now() - ultima < VERIF_AUTO_MIN * 60000) return;
+    GM_setValue('fclmVerifAutoUltima', Date.now());
+    verificarTurno();
   }
 
   function render() {

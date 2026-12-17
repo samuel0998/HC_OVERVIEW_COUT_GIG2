@@ -111,6 +111,10 @@ let filtroAuditoria = '';      // '' | 'Faltas' | 'LS detectado' | 'Presentes'
 function escFclm(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// Falta só vale confirmada pelo LOGIN (Verificar turno). "Só pelo nome" quer
+// dizer que o nome não casou no retrato - a pessoa pode estar processando.
+function faltasConfirmadas() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte === 'login'); }
+function faltasAConfirmar() { return ((auditoria && auditoria.faltas) || []).filter(f => f.fonte !== 'login'); }
 function auditoriaDe(item) {
     return (auditoriaLigada && auditoria && auditoria.disponivel) ? (auditoria.por_id[String(item.id)] || null) : null;
 }
@@ -120,7 +124,7 @@ function auditoriaCardHtml(item) {
     if (!a.presente) {
         return a.fonte === 'login'
             ? '<div class="fclm-linha fclm-falta">Falta (FCLM): login sem atividade nas últimas 14 h</div>'
-            : '<div class="fclm-linha fclm-falta">Falta (FCLM): nome não aparece no retrato · rode "Verificar turno" para confirmar pelo login</div>';
+            : '<div class="fclm-linha">A confirmar: nome não aparece no retrato · rode "Verificar turno" para confirmar pelo login</div>';
     }
     const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
     const uph = (typeof a.uph === 'number' && a.uph > 0) ? ` · ${a.uph.toFixed(1)} UPH` : '';
@@ -136,7 +140,7 @@ function passaFiltroAuditoria(item) {
     if (!filtroAuditoria) return true;
     const a = auditoriaDe(item);
     if (!a) return false;
-    if (filtroAuditoria === 'Faltas') return !a.presente;
+    if (filtroAuditoria === 'Faltas') return !a.presente && a.fonte === 'login';
     if (filtroAuditoria === 'LS detectado') return !!a.ls_detectado;
     if (filtroAuditoria === 'Presentes') return !!a.presente;
     return true;
@@ -159,11 +163,11 @@ function listaAuditoriaHtml(chave, titulo, explicacao, itens, linha, tom, aberta
 const COPIAVEIS = {
     faltas: {
         titulo: () => `Faltas no turno ${auditoria.turno}`,
-        itens: () => auditoria.faltas || [],
+        itens: () => faltasConfirmadas(),
         colunas: [
             ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Área', p => p.area],
             ['Turno', p => p.turno], ['Status no HC', p => p.status],
-            ['Confirmação', p => p.fonte === 'login' ? 'pelo login (sem atividade em 14 h)' : 'só pelo nome'],
+            ['Confirmação', () => 'login sem atividade no FCLM em 14 h'],
         ],
     },
     he: {
@@ -259,7 +263,8 @@ function renderizarPainelAuditoria() {
             ? `<div class="tv-info-linha">Login de ${escFclm(auditoria.turno)} verificado: <strong>${v.presentes} de ${v.total}</strong> com atividade, há ${v.idade_min} min${v.ids_fclm ? `<span class="tv-sep">·</span>ID do FCLM casado em ${v.ids_fclm} login(s)` : ''}${v.erros ? `<span class="tv-sep">·</span><span class="tv-txt-alerta">${v.erros} consulta(s) com erro (não contam como falta)</span>` : ''}</div>`
             : `<div class="tv-info-linha tv-txt-alerta">Sem verificação por login para ${escFclm(auditoria.turno)}: as faltas vêm só do nome. No FCLM, use "Verificar turno (HC)" para confirmar.</div>`);
 
-    const nFaltas = auditoria.faltas.length;
+    const nFaltas = faltasConfirmadas().length;
+    const nAConfirmar = faltasAConfirmar().length;
     const nLs = auditoria.ls_detectados.length;
     const nHe = (auditoria.he || []).length;
     const nSemHc = auditoria.fclm_sem_hc.length;
@@ -281,15 +286,18 @@ function renderizarPainelAuditoria() {
         <div class="tv-kpis">
             ${kpi('Presentes no FCLM', auditoria.total_fclm, '', '', '')}
             ${kpi('Casados com o HC', auditoria.casados, '', '', `${auditoria.casados_por_login || 0} pelo login · ${auditoria.casados_por_nome || 0} pelo nome`)}
-            ${kpi('Faltas no turno', nFaltas, 'falta', 'faltas', 'AA e PIT operacionais')}
+            ${kpi('Faltas no turno', nFaltas, 'falta', 'faltas', nAConfirmar ? `+${nAConfirmar} a confirmar pelo login` : 'confirmadas pelo login')}
             ${kpi('LS detectado', nLs, 'alerta', 'ls', 'setor diferente do HC')}
             ${kpi('HE fora do turno', nHe, 'alerta', 'he', 'outro turno trabalhando')}
             ${kpi('No FCLM sem HC', nSemHc, '', 'semhc', 'sem cadastro')}
         </div>
         <div class="tv-listas">
-        ${listaAuditoriaHtml('faltas', 'Faltas no turno ' + escFclm(auditoria.turno), 'Só AA e PIT operacionais', auditoria.faltas,
+        ${listaAuditoriaHtml('faltas', 'Faltas no turno ' + escFclm(auditoria.turno), 'AA e PIT operacionais, confirmadas pelo login', faltasConfirmadas(),
             p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, botoesAcaoAuditoria(p, 'falta')),
             'falta', nFaltas > 0 && nFaltas <= 8)}
+        ${listaAuditoriaHtml('faltasnome', 'Faltas a confirmar pelo login', 'O nome não casou no retrato: pode estar processando. Rode "Verificar turno" no FCLM antes de reportar', faltasAConfirmar(),
+            p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, ''),
+            'alerta', false)}
         ${listaAuditoriaHtml('ls', 'LS detectado', 'O setor no FCLM é diferente da área no HC', auditoria.ls_detectados,
             p => linhaAuditoria(linkFicha(p),
                 `É de <strong>${escFclm(p.area_origem)}</strong> → está em <strong>${escFclm(p.area_fclm)}</strong>${proc(p) ? sep + proc(p) : ''}${p.ls_registrado ? sep + '<span class="tv-ok">LS já registrado no HC</span>' : ''}`,
@@ -520,7 +528,7 @@ function abrirFicha(e, id) {
                 : a.situacao_turno === 'sem_producao' ? `Fora do turno, mas não é HE: ${escFclm(a.motivo_turno)}`
                 : a.situacao_turno === 'turno_anterior' ? `${escFclm(a.motivo_turno)} (fim ${escFclm(a.fim_turno)})` : ''],
             ['Aplicar', acoesFicha(item, a)],
-        ]) : `<div style="grid-column:1/-1;" class="ficha-bad">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'Falta: nome não aparece no retrato.'}</div>`
+        ]) : `<div style="grid-column:1/-1;" class="${a.fonte === 'login' ? 'ficha-bad' : 'ficha-warn'}">${a.fonte === 'login' ? 'Falta: login sem atividade no FCLM nas últimas 14 h.' : 'A confirmar pelo login: o nome não aparece no retrato (pode estar processando). Rode "Verificar turno" no FCLM.'}</div>`
           + (acoesFicha(item, a) ? `<div>Aplicar</div><div>${acoesFicha(item, a)}</div>` : '');
     }
     document.getElementById('fichaModal').classList.remove('hidden');
@@ -530,7 +538,7 @@ function abrirFicha(e, id) {
 function acoesFicha(item, a) {
     if (!a) return '';
     const base = Object.assign({}, item, a, { id: item.id, status: item.status });
-    if (!a.presente) return botoesAcaoAuditoria(base, 'falta');
+    if (!a.presente) return a.fonte === 'login' ? botoesAcaoAuditoria(base, 'falta') : '';
     if (a.situacao_turno === 'he') return botoesAcaoAuditoria(base, 'he');
     if (a.ls_detectado) return botoesAcaoAuditoria(base, 'ls');
     return '';
@@ -639,7 +647,9 @@ function cardHtml(item, area) {
     if (item.job) extras.push(`<span class="tree-card-tag">${item.job}</span>`);
     if (item.agencia) extras.push(`<span class="tree-card-tag">${item.agencia}</span>`);
     const auditoriaItem = auditoriaDe(item);
-    if (auditoriaItem && !auditoriaItem.presente) extras.push('<span class="tree-card-tag fclm-tag-falta">Falta FCLM</span>');
+    if (auditoriaItem && !auditoriaItem.presente) extras.push(auditoriaItem.fonte === 'login'
+        ? '<span class="tree-card-tag fclm-tag-falta">Falta FCLM</span>'
+        : '<span class="tree-card-tag" title="O nome não casou no retrato; confirme pelo login">Falta? (só nome)</span>');
     if (auditoriaItem && auditoriaItem.ls_detectado) extras.push('<span class="tree-card-tag fclm-tag-ls">LS FCLM</span>');
     if (auditoriaItem && auditoriaItem.he) extras.push(`<span class="tree-card-tag fclm-tag-ls" title="Fim do turno ${escFclm(auditoriaItem.fim_turno)}">HE FCLM</span>`);
     const retornarBtn = (item.status === 'LS' && podeMover)
