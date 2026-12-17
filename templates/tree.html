@@ -198,6 +198,17 @@ const COPIAVEIS = {
             ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Turno no HC', p => p.turno],
             ['Área no HC', p => p.area], ['Motivo', p => p.motivo_turno], ['Última atividade', p => p.hora_atividade],
             ['Setor no FCLM', p => p.setor_fclm], ['Processo', p => [p.processo, p.funcao].filter(Boolean).join(' ♦ ')],
+            ['Gestor (FCLM)', p => p.gestor],
+        ],
+    },
+    semprod: {
+        titulo: () => `Outro turno sem produção (no FC durante o ${auditoria.turno})`,
+        itens: () => auditoria.sem_producao || [],
+        colunas: [
+            ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Turno no HC', p => p.turno],
+            ['Área no HC', p => p.area], ['Motivo', p => p.motivo_turno], ['Última atividade', p => p.hora_atividade],
+            ['Setor no FCLM', p => p.setor_fclm], ['Processo', p => [p.processo, p.funcao].filter(Boolean).join(' ♦ ')],
+            ['Gestor (FCLM)', p => p.gestor],
         ],
     },
 };
