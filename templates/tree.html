@@ -150,6 +150,7 @@ function listaAuditoriaHtml(chave, titulo, explicacao, itens, linha, tom, aberta
         <summary><span class="tv-dot ${tom ? 'tv-dot-' + tom : ''}" aria-hidden="true"></span>
             <span class="tv-lista-titulo">${titulo}</span><span class="tv-lista-qtd">${itens.length}</span>
             <span class="tv-lista-exp">${explicacao}</span>
+            ${acaoLoteHtml(chave)}
             ${COPIAVEIS[chave] ? `<button type="button" class="tv-copiar" onclick="event.preventDefault(); event.stopPropagation(); copiarTabelaAuditoria('${chave}', this)">Copiar para o Teams</button>` : ''}</summary>
         <ul>${itens.map(linha).join('')}</ul></details>`;
 }
@@ -378,6 +379,46 @@ async function aplicarAuditoria(acao, id) {
         console.error(err);
         alert('Erro de comunicação ao aplicar o status.');
     }
+}
+// ── LS em lote: mesma regra do botão "Aplicar LS" de cada pessoa ──
+function lsAplicaveis() {
+    if (!podeMover || !auditoria || !auditoria.disponivel) return [];
+    return (auditoria.ls_detectados || []).filter(p => p.id && !p.ls_registrado && p.area_fclm);
+}
+function acaoLoteHtml(chave) {
+    if (chave !== 'ls') return '';
+    const n = lsAplicaveis().length;
+    if (!n) return '';
+    return `<button type="button" class="tv-copiar tv-lote" onclick="event.preventDefault(); event.stopPropagation(); aplicarLsEmLote(this)">Aplicar LS em todos (${n})</button>`;
+}
+async function aplicarLsEmLote(botao) {
+    const alvos = lsAplicaveis();
+    if (!alvos.length) return;
+    const turno = auditoria.turno;
+    const linhas = alvos.map(p => `• ${p.nome_completo}: ${p.area_origem || p.area} → ${p.area_fclm}`);
+    const lista = linhas.length > 15 ? [...linhas.slice(0, 15), `… e mais ${linhas.length - 15}`] : linhas;
+    if (!confirm(`Aplicar LS em ${alvos.length} pessoa(s) (${turno})?\n\n${lista.join('\n')}\n\nCada um volta para o setor de origem na virada do turno.`)) return;
+    botao.disabled = true;
+    const hoje = new Date().toLocaleDateString('sv-SE');
+    const falhas = [];
+    let feitos = 0;
+    for (const p of alvos) {
+        botao.textContent = `Aplicando… ${feitos + falhas.length + 1}/${alvos.length}`;
+        const item = acharItem(p.id) || p;
+        try {
+            const res = await fetch(`/api/hc/${p.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'LS', ls_area_destino: p.area_fclm, ls_retorno_data: hoje, turno: item.turno || turno }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) feitos++; else falhas.push(`${p.nome_completo}: ${data.erro || 'HTTP ' + res.status}`);
+        } catch (err) {
+            falhas.push(`${p.nome_completo}: erro de comunicação`);
+        }
+    }
+    alert(`LS aplicado em ${feitos} de ${alvos.length}.` + (falhas.length ? `\n\nNão aplicado:\n${falhas.join('\n')}` : ''));
+    carregarTree();
+    carregarAuditoria();
 }
 async function carregarAuditoria() {
     if (!auditoriaLigada) return;
@@ -744,6 +785,7 @@ async function carregarTree() {
         if (!res.ok) { treeBoard.innerHTML = `<p style="color:red;padding:20px;">${data.erro || 'Erro ao carregar.'}</p>`; return; }
 
         podeMover = !!data.pode_mover;
+        if (auditoriaLigada && auditoria && auditoria.disponivel) renderizarPainelAuditoria();
         dadosAreas = data.areas || {};
         treeAviso.style.display = podeMover ? 'none' : 'block';
         if (!podeMover) treeAviso.textContent = 'Seu nível de acesso permite só visualizar a árvore - mover colaboradores exige LC3 ou superior.';
@@ -951,8 +993,12 @@ button.tv-kpi:hover { background: #f6f9fc; }
     color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
 .tv-copiar:hover { border-color: var(--primary); background: #f3f7fb; }
 .tv-copiar:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tv-copiar.tv-lote { background: var(--primary); color: #fff; border-color: var(--primary); }
+.tv-copiar.tv-lote:hover { background: #083c5f; }
+.tv-copiar:disabled { opacity: .7; cursor: progress; }
 .tv-copiar.ok { color: #1b5e20; border-color: #9fd3ae; background: #eefaf1; }
 .tv-lista summary .tv-copiar { margin-left: auto; }
+.tv-lista summary .tv-copiar ~ .tv-copiar { margin-left: 8px; }
 .tv-lista summary:has(.tv-copiar)::after { margin-left: 8px; }
 .tv-dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa3ae; flex: none; }
 .tv-dot-falta { background: #c4242a; }
