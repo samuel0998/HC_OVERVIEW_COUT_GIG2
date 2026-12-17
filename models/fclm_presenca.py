@@ -490,7 +490,7 @@ def _resumo_hc(c):
 
 
 # ── Indicadores do Dashboard (dados validados do Tree) ─────────────────────
-STATUS_ESCALADOS = ("OPERACIONAL",)
+STATUS_ESCALADOS = ("OPERACIONAL", "Ausência", "Ausencia")
 
 
 def _eh_pit(cargo):
@@ -500,11 +500,12 @@ def _eh_pit(cargo):
 def indicadores_presenca(colaboradores, auditoria, turno):
     """Presença do turno a partir da auditoria FCLM do Tree (auditar_presenca).
 
-    Escalados (regra do usuário, 17/12/2026) = SÓ os AA/PIT do turno com status
-    OPERACIONAL - o mesmo número do gráfico "AA e PIT operacionais por turno".
-    LS, Ausência, Férias, Licença, VTO etc. não são escalados e aparecem em
-    "fora da conta". Presente = operacional visto no FCLM; falta confirmada =
-    operacional sem atividade no login; a confirmar = falta só pelo nome.
+    Escalados (regra do usuário, 17/12/2026) = a expectativa do turno: os AA/PIT
+    OPERACIONAIS mais quem recebeu Ausência (era esperado antes da Ausência e
+    não veio = falta confirmada). LS, Férias, Licença, VTO etc. não são
+    escalados e aparecem em "fora da conta". Presente = operacional visto no
+    FCLM; falta confirmada = Ausência ou operacional sem atividade no login;
+    a confirmar = falta só pelo nome.
     HE confirmado = status VTE (ou VTE agendado) no turno. LS emprestado = status
     LS no turno, pelo setor de destino.
     """
@@ -555,7 +556,11 @@ def indicadores_presenca(colaboradores, auditoria, turno):
 
         s = setor(c.area)
         s["escalados"] += 1
-        if visto:
+        if c.status in ("Ausência", "Ausencia"):
+            # Era esperado (operacional antes da Ausência) e não veio: falta.
+            s["faltas"] += 1
+            faltas_lista.append({**resumo, "motivo": "Ausência aplicada"})
+        elif visto:
             s["presentes"] += 1
             s["aa_presentes" if cargo == "AA" else "pit_presentes"] += 1
             presentes[cargo] += 1

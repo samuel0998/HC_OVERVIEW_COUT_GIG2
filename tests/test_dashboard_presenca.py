@@ -47,17 +47,17 @@ class IndicadoresPresencaTest(unittest.TestCase):
         }
         self.r = indicadores_presenca(self.hc, self.auditoria, "BLUE DAY")
 
-    def test_escalados_sao_so_os_operacionais(self):
+    def test_escalados_sao_operacionais_mais_ausencia(self):
         t = self.r["turno_total"]
-        # operacionais AA/PIT do BLUE DAY: 1,2,3,4,9 = 5; presentes 1,2,9
-        self.assertEqual((t["escalados"], t["presentes"], t["faltas"], t["a_confirmar"]), (5, 3, 1, 1))
-        self.assertEqual(t["attendance"], 60.0)
+        # operacionais 1,2,3,4,9 + Ausência 5 = 6; presentes 1,2,9; faltas 3 (login) e 5 (Ausência)
+        self.assertEqual((t["escalados"], t["presentes"], t["faltas"], t["a_confirmar"]), (6, 3, 2, 1))
+        self.assertEqual(t["attendance"], 50.0)
         self.assertEqual(t["he"], 1)
-        self.assertEqual(t["fora"], {"Ausência": 1, "VTO": 1, "LS": 1, "Férias": 1, "Licença": 1})
+        self.assertEqual(t["fora"], {"VTO": 1, "LS": 1, "Férias": 1, "Licença": 1})
 
     def test_no_setor_agora_soma_ls_e_he(self):
         s = {x["setor"]: x for x in self.r["setores"]}
-        self.assertEqual((s["INBOUND"]["escalados"], s["INBOUND"]["presentes"], s["INBOUND"]["ls_saiu"]), (4, 2, 1))
+        self.assertEqual((s["INBOUND"]["escalados"], s["INBOUND"]["presentes"], s["INBOUND"]["ls_saiu"]), (5, 2, 1))
         self.assertEqual((s["OUTBOUND"]["ls_entrou"], s["OUTBOUND"]["he"]), (1, 1))
         self.assertEqual(s["OUTBOUND"]["efetivo"], 3)  # 1 operacional + 1 LS que chegou + 1 HE
         self.assertEqual(s["INBOUND"]["efetivo"], 2)
@@ -67,7 +67,7 @@ class IndicadoresPresencaTest(unittest.TestCase):
         self.assertEqual((p["AA"], p["PIT"], p["total"], p["he_aa"]), (2, 1, 3, 1))
         self.assertEqual(self.r["ls"]["por_destino"], [{"setor": "OUTBOUND", "total": 1, "origens": {"INBOUND": 1}}])
         self.assertEqual(self.r["he"]["por_setor"], {"OUTBOUND": 1})
-        self.assertEqual([f["id"] for f in self.r["faltas"]], [3])
+        self.assertEqual([f["id"] for f in self.r["faltas"]], [3, 5])
         self.assertEqual([f["id"] for f in self.r["a_confirmar"]], [4])
 
 
