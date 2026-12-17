@@ -228,6 +228,10 @@ async function copiarTabelaAuditoria(chave, botao) {
     botao.classList.toggle('ok', ok);
     setTimeout(() => { botao.textContent = original; botao.classList.remove('ok'); }, 2500);
 }
+function jaTratados(chave, txt) {
+    const n = ((auditoria && auditoria.tratados) || {})[chave] || 0;
+    return n ? ` · ${n} já ${n === 1 ? 'tratado' : 'tratados'} (${txt})` : '';
+}
 function linhaAuditoria(quem, detalhe, acoes) {
     return `<li class="tv-linha"><div class="tv-linha-txt"><div class="tv-linha-quem">${quem}</div>`
         + `<div class="tv-linha-det">${detalhe}</div></div>${acoes ? `<div class="tv-linha-acoes">${acoes}</div>` : ''}</li>`;
@@ -313,11 +317,11 @@ function renderizarPainelAuditoria() {
         ${listaAuditoriaHtml('faltasnome', 'Faltas a confirmar pelo login', 'O nome não casou no retrato: pode estar processando. Rode "Verificar turno" no FCLM antes de reportar', faltasAConfirmar(),
             p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, botoesAcaoAuditoria(p, 'falta')),
             'alerta', false)}
-        ${listaAuditoriaHtml('ls', 'LS detectado', 'O setor no FCLM é diferente da área no HC', auditoria.ls_detectados,
+        ${listaAuditoriaHtml('ls', 'LS detectado', 'O setor no FCLM é diferente da área no HC' + jaTratados('ls', 'com LS aplicado'), auditoria.ls_detectados,
             p => linhaAuditoria(linkFicha(p),
                 `É de <strong>${escFclm(p.area_origem)}</strong> → está em <strong>${escFclm(p.area_fclm)}</strong>${proc(p) ? sep + proc(p) : ''}${p.ls_registrado ? sep + '<span class="tv-ok">LS já registrado no HC</span>' : ''}`,
                 botoesAcaoAuditoria(p, 'ls')), 'alerta')}
-        ${listaAuditoriaHtml('he', 'HE fora do turno', 'De outro turno, trabalhando fora da própria escala ou horário', auditoria.he || [],
+        ${listaAuditoriaHtml('he', 'HE fora do turno', 'De outro turno, trabalhando fora da própria escala ou horário' + jaTratados('he', 'com VTE confirmado'), auditoria.he || [],
             p => linhaAuditoria(linkFicha(p),
                 `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)}${sep}última atividade ${escFclm(p.hora_atividade)}${sep}FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}`,
                 botoesAcaoAuditoria(p, 'he')), 'alerta')}
@@ -399,6 +403,7 @@ async function aplicarAuditoria(acao, id) {
         if (data.mensagem) alert(data.mensagem);
         fecharFicha();
         carregarTree();
+        carregarAuditoria();  // quem foi tratado sai das listas
     } catch (err) {
         console.error(err);
         alert('Erro de comunicação ao aplicar o status.');

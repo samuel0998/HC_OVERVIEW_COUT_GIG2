@@ -379,6 +379,7 @@ def auditoria_fclm_tree():
         "he": resultado["he"],
         "turno_anterior": resultado["turno_anterior"],
         "sem_producao": resultado["sem_producao"],
+        "tratados": resultado["tratados"],
         "casamento": resultado["casamento"],
         "casados_por_login": resultado["casados_por_login"],
         "casados_por_nome": resultado["casados_por_nome"],

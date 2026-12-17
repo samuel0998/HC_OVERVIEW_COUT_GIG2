@@ -119,6 +119,25 @@ class AuditoriaRegraTest(unittest.TestCase):
         r = auditar_presenca(hc, fclm, "BLUE DAY")
         self.assertEqual(len(r["fclm_sem_hc"]), 1)
 
+    def test_tratados_saem_do_relatorio(self):
+        """VTE confirmado sai da HE; LS aplicado sai do LS detectado; Time Off
+        Task não é produção."""
+        hc = [_hc(1, "Vera Te", "OUTBOUND", turno="RED NIGHT", status="VTE", login="vte1"),
+              _hc(2, "Hugo He", "OUTBOUND", turno="RED NIGHT", login="he1"),
+              _hc(3, "Tito Off", "OUTBOUND", turno="RED NIGHT", login="off1"),
+              _hc(4, "Lia Esse", "INBOUND", status="LS", login="ls1"),
+              _hc(5, "Leo Esse", "INBOUND", login="ls2")]
+        base = {"presente": True, "setor": "Outbound", "ultimo_fim": "", "mapeamento": True, "processo": "Pick"}
+        verif = [dict(base, hc_id=1, login="vte1"), dict(base, hc_id=2, login="he1"),
+                 dict(base, hc_id=3, login="off1", processo="Time Off Task", setor="Indireto / Suporte"),
+                 dict(base, hc_id=4, login="ls1", mapeamento=False), dict(base, hc_id=5, login="ls2", mapeamento=False)]
+        r = auditar_presenca(hc, [], "BLUE DAY", verificacao=verif, horarios={"RED NIGHT": (19, 0)},
+                             momento_verificacao=datetime(2026, 12, 15, 11, 28))
+        self.assertEqual([x["login"] for x in r["he"]], ["he1"])
+        self.assertEqual([x["login"] for x in r["sem_producao"]], ["off1"])
+        self.assertEqual([x["login"] for x in r["ls_detectados"]], ["ls2"])
+        self.assertEqual(r["tratados"], {"ls": 1, "he": 1})
+
     def test_he_exige_producao_no_dia(self):
         """Sem processo lançado (só Time on Task), processo Time on Task ou
         nenhum bipe hoje: fica fora da HE (e sem VTE). bipes_hoje None = não

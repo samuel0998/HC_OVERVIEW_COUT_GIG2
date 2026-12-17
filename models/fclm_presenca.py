@@ -112,8 +112,9 @@ def motivo_sem_producao(p):
     setor = str(p.get("setor") or "").strip().lower()
     if not processo or processo.startswith("(") or setor == "sem lançamento":
         return "sem processo lançado no dia (só tempo no Time on Task)"
-    if "time on task" in processo.lower():
-        return "só Time on Task, sem processo produtivo"
+    proc_baixo = processo.lower()
+    if "time on task" in proc_baixo or "time off task" in proc_baixo:
+        return f"só {processo}, sem processo produtivo"
     bipes = p.get("bipes_hoje")
     if bipes is not None and int(bipes) <= 0:
         return "nenhum bipe hoje"
@@ -366,6 +367,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
     turno = (turno or "").strip().upper()
     por_id, faltas, ls_detectados, outro_turno = {}, [], [], []
     he, turno_anterior, sem_producao = [], [], []
+    tratados = {"ls": 0, "he": 0}
     for c in colaboradores:
         turno_hc = (c.turno or "").strip().upper()
         no_turno = turno_hc in (turno, "ADM")
@@ -428,7 +430,11 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         if area_fclm and area_hc in AREAS_COMPARAVEIS and area_fclm != area_hc:
             overlay["ls_detectado"] = True
             overlay["area_origem"] = area_hc
-            ls_detectados.append({**_resumo_hc(c), **overlay})
+            # LS já aplicado no HC: tratado, sai do relatório.
+            if c.status == "LS":
+                tratados["ls"] += 1
+            else:
+                ls_detectados.append({**_resumo_hc(c), **overlay})
         por_id[c.id] = overlay
         if not no_turno:
             # Última atividade: fim do último segmento (verificação) ou a coleta.
@@ -445,7 +451,9 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             overlay["he"] = situacao == "he"
             item = {**_resumo_hc(c), **overlay}
             outro_turno.append(item)
-            if situacao == "he":
+            if situacao == "he" and (c.status == "VTE" or getattr(c, "status_agendado", None) == "VTE"):
+                tratados["he"] += 1  # VTE já confirmado: sai do relatório
+            elif situacao == "he":
                 he.append(item)
             elif situacao == "turno_anterior":
                 turno_anterior.append(item)
@@ -461,6 +469,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         "he": he,
         "turno_anterior": turno_anterior,
         "sem_producao": sem_producao,
+        "tratados": tratados,
         "casamento": "login" if por_fclm_id else "nome",
         "casados_por_login": sum(1 for v in casado_por.values() if v == "login"),
         "casados_por_nome": sum(1 for v in casado_por.values() if v == "nome"),
