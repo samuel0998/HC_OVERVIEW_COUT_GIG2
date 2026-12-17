@@ -311,7 +311,7 @@ function renderizarPainelAuditoria() {
             p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, botoesAcaoAuditoria(p, 'falta')),
             'falta', nFaltas > 0 && nFaltas <= 8)}
         ${listaAuditoriaHtml('faltasnome', 'Faltas a confirmar pelo login', 'O nome não casou no retrato: pode estar processando. Rode "Verificar turno" no FCLM antes de reportar', faltasAConfirmar(),
-            p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, ''),
+            p => linhaAuditoria(linkFicha(p), `${escFclm(p.area)}${sep}${escFclm(p.turno)}${sep}${escFclm(p.status)}${sep}${tagFonte(p)}`, botoesAcaoAuditoria(p, 'falta')),
             'alerta', false)}
         ${listaAuditoriaHtml('ls', 'LS detectado', 'O setor no FCLM é diferente da área no HC', auditoria.ls_detectados,
             p => linhaAuditoria(linkFicha(p),
@@ -374,11 +374,12 @@ async function aplicarAuditoria(acao, id) {
     const nome = item.nome_completo || p.nome_completo || ('#' + id);
     const turno = auditoria ? auditoria.turno : treeTurno.value;
     let url, metodo, corpo, pergunta;
+    const avisoNome = (p.fonte && p.fonte !== 'login') ? '\n\nAtenção: falta só pelo nome (não confirmada pelo login). Confira a ficha ao vivo antes.' : '';
     if (acao === 'Ausência') {
-        pergunta = `Aplicar AUSÊNCIA para ${nome}?\nSai da capacidade só hoje e volta para OPERACIONAL amanhã.`;
+        pergunta = `Aplicar AUSÊNCIA para ${nome}?\nSai da capacidade só hoje e volta para OPERACIONAL amanhã.${avisoNome}`;
         url = `/api/hc/${id}`; metodo = 'PUT'; corpo = { status: 'Ausência' };
     } else if (acao === 'VTO') {
-        pergunta = `Aplicar VTO para ${nome}?\nVolta para OPERACIONAL sozinho em 12 h.`;
+        pergunta = `Aplicar VTO para ${nome}?\nVolta para OPERACIONAL sozinho em 12 h.${avisoNome}`;
         url = `/api/hc/${id}/auditoria-fclm/aplicar`; metodo = 'POST'; corpo = { acao: 'VTO' };
     } else if (acao === 'LS') {
         const area = p.area_fclm;
@@ -408,7 +409,40 @@ function lsAplicaveis() {
     if (!podeMover || !auditoria || !auditoria.disponivel) return [];
     return (auditoria.ls_detectados || []).filter(p => p.id && !p.ls_registrado && p.area_fclm);
 }
+function ausenciaAplicaveis(chave) {
+    if (!podeMover || !auditoria || !auditoria.disponivel) return [];
+    const lista = chave === 'faltas' ? faltasConfirmadas() : faltasAConfirmar();
+    return lista.filter(p => p.id && p.status === 'OPERACIONAL');
+}
+async function aplicarAusenciaEmLote(chave, botao) {
+    const alvos = ausenciaAplicaveis(chave);
+    if (!alvos.length) return;
+    const linhas = alvos.map(p => `• ${p.nome_completo} (${p.login || '-'}) · ${p.area}`);
+    const lista = linhas.length > 15 ? [...linhas.slice(0, 15), `… e mais ${linhas.length - 15}`] : linhas;
+    const aviso = chave === 'faltas' ? '' : '\n\nAtenção: faltas só pelo nome (não confirmadas pelo login). Quem estiver processando vai sair da capacidade.';
+    if (!confirm(`Aplicar AUSÊNCIA em ${alvos.length} pessoa(s)?\nSaem da capacidade só hoje e voltam para OPERACIONAL amanhã.\n\n${lista.join('\n')}${aviso}`)) return;
+    botao.disabled = true;
+    const falhas = [];
+    let feitos = 0;
+    for (const p of alvos) {
+        botao.textContent = `Aplicando… ${feitos + falhas.length + 1}/${alvos.length}`;
+        try {
+            const res = await fetch(`/api/hc/${p.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Ausência' }) });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) feitos++; else falhas.push(`${p.nome_completo}: ${data.erro || 'HTTP ' + res.status}`);
+        } catch (err) {
+            falhas.push(`${p.nome_completo}: erro de comunicação`);
+        }
+    }
+    alert(`Ausência aplicada em ${feitos} de ${alvos.length}.` + (falhas.length ? `\n\nNão aplicado:\n${falhas.join('\n')}` : ''));
+    carregarTree();
+    carregarAuditoria();
+}
 function acaoLoteHtml(chave) {
+    if (chave === 'faltas' || chave === 'faltasnome') {
+        const n = ausenciaAplicaveis(chave).length;
+        return n ? `<button type="button" class="tv-copiar tv-lote" onclick="event.preventDefault(); event.stopPropagation(); aplicarAusenciaEmLote('${chave}', this)">Ausência em todos (${n})</button>` : '';
+    }
     if (chave !== 'ls') return '';
     const n = lsAplicaveis().length;
     if (!n) return '';
@@ -554,7 +588,7 @@ function abrirFicha(e, id) {
 function acoesFicha(item, a) {
     if (!a) return '';
     const base = Object.assign({}, item, a, { id: item.id, status: item.status });
-    if (!a.presente) return a.fonte === 'login' ? botoesAcaoAuditoria(base, 'falta') : '';
+    if (!a.presente) return botoesAcaoAuditoria(base, 'falta');
     if (a.situacao_turno === 'he') return botoesAcaoAuditoria(base, 'he');
     if (a.ls_detectado) return botoesAcaoAuditoria(base, 'ls');
     return '';
