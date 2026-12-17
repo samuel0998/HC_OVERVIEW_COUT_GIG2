@@ -196,10 +196,9 @@ class TreeDragDropViraLSTest(TreeTestBase):
         self.assertIn("setor: INBOUND → ICQA", registro.descricao)
         self.assertIn("status: OPERACIONAL → LS", registro.descricao)
 
-    def test_mover_area_sem_mandar_turno_apaga_o_turno(self):
-        """Documenta um comportamento já existente do PUT genérico (não é bug
-        introduzido pela Tree): omitir 'turno' no payload zera o campo. Por
-        isso o front da Tree SEMPRE manda o turno atual junto - ver tree.html."""
+    def test_mover_area_sem_mandar_turno_mantem_o_turno(self):
+        """Antes, omitir 'turno' no payload zerava o campo (e o botão Ausência
+        do Tree apagava setor e escala). Agora só muda o que vier no payload."""
         colaborador = self._colaborador(
             nome_completo="SemTurno", cargo="Associado", area="INBOUND", turno="BLUE DAY", status="OPERACIONAL",
         )
@@ -208,7 +207,7 @@ class TreeDragDropViraLSTest(TreeTestBase):
                 "status": "LS", "ls_area_destino": "OUTBOUND", "ls_retorno_data": "2026-12-01",
             })
         db.session.refresh(colaborador)
-        self.assertIsNone(colaborador.turno)
+        self.assertEqual(colaborador.turno, "BLUE DAY")
 
 
 if __name__ == "__main__":

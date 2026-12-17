@@ -460,6 +460,9 @@ def _bootstrap_databases(app):
         try:
             app.config["ACTIVE_FC"] = fc
             db.session.remove()
+            from routes.hc import reparar_area_turno_apagados
+            n_rep = reparar_area_turno_apagados()
+            print(f"[REPARO:{fc}] Setor/escala restaurados (bug Ausência do Tree): {n_rep} colaborador(es).")
             print(f"[AUTO-STATUS:{fc}] Iniciando processamento.")
             processar_status_automatico()
         except Exception as e:

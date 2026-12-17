@@ -102,6 +102,11 @@ let draggedId = null;
 let draggedTurno = null;
 let draggedAreaOrigem = null;
 
+// Toda alteração feita pelo Tree vai ao histórico como "Automação Tree"
+// (o servidor lê este cabeçalho - ver routes.hc._origem_tree).
+function fetchTree(url, opts = {}) {
+    return fetch(url, Object.assign({}, opts, { headers: Object.assign({}, opts.headers || {}, { 'X-HC-Origem': 'tree' }) }));
+}
 const STATUS_BADGE_CLASS = { OPERACIONAL: 'operacional', 'Treinamento': 'treinamento', 'Ausência': 'ausencia', 'LS': 'ls', 'VTE': 'vte' };
 // Os dois status do dia lado a lado (VTE em cima de LS).
 function badgesStatus(item) {
@@ -414,7 +419,7 @@ async function aplicarAuditoria(acao, id) {
     } else return;
     if (!confirm(pergunta)) return;
     try {
-        const res = await fetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+        const res = await fetchTree(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { alert(data.erro || 'Não deu para aplicar o status.'); return; }
         if (data.mensagem) alert(data.mensagem);
@@ -449,7 +454,7 @@ async function aplicarAusenciaEmLote(chave, botao) {
     for (const p of alvos) {
         botao.textContent = `Aplicando… ${feitos + falhas.length + 1}/${alvos.length}`;
         try {
-            const res = await fetch(`/api/hc/${p.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Ausência' }) });
+            const res = await fetchTree(`/api/hc/${p.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Ausência' }) });
             const data = await res.json().catch(() => ({}));
             if (res.ok) feitos++; else falhas.push(`${p.nome_completo}: ${data.erro || 'HTTP ' + res.status}`);
         } catch (err) {
@@ -485,7 +490,7 @@ async function aplicarLsEmLote(botao) {
         botao.textContent = `Aplicando… ${feitos + falhas.length + 1}/${alvos.length}`;
         const item = acharItem(p.id) || p;
         try {
-            const res = await fetch(`/api/hc/${p.id}`, {
+            const res = await fetchTree(`/api/hc/${p.id}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ status: 'LS', ls_area_destino: p.area_fclm, ls_retorno_data: hoje, turno: item.turno || turno }),
             });
@@ -919,7 +924,7 @@ async function treeRetornarLS(e, id) {
     e.stopPropagation();
     if (!confirm('Retornar este colaborador do empréstimo (LS) agora, antes do prazo?')) return;
     try {
-        const res = await fetch(`/api/hc/${id}/retornar-ls`, { method: 'POST' });
+        const res = await fetchTree(`/api/hc/${id}/retornar-ls`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok) { alert(data.erro || 'Erro ao retornar do LS.'); return; }
         carregarTree();
@@ -977,7 +982,7 @@ async function treeDrop(e, areaDestino) {
     if (!dataRetorno) return;
 
     try {
-        const res = await fetch(`/api/hc/${id}`, {
+        const res = await fetchTree(`/api/hc/${id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

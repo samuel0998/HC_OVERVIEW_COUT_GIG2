@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, abort, current_app, has_request_context, jsonify, render_template, request, send_file
 from flask_login import current_user, login_required
 from sqlalchemy import or_, text
 from sqlalchemy.orm import sessionmaker
@@ -381,13 +381,26 @@ def _pendencia_filtro():
     )
 
 
+def _origem_tree():
+    """True quando a alteração veio do Tree (cabeçalho X-HC-Origem: tree).
+    Pedido do usuário: troca de status pelo Tree é automação do sistema e
+    aparece assim no histórico."""
+    try:
+        return has_request_context() and request.headers.get("X-HC-Origem", "").strip().lower() == "tree"
+    except Exception:
+        return False
+
+
 def _usuario_atual(sistema=False):
     """Login/nome a atribuir num registro de atividade. sistema=True nunca toca
-    current_user - seguro de chamar fora de request (boot, automacao)."""
+    current_user - seguro de chamar fora de request (boot, automacao).
+    Pelo Tree: nome "Automação Tree · <quem clicou>", login de quem clicou."""
     if sistema:
         return "sistema", "Automação"
     try:
         if current_user.is_authenticated:
+            if _origem_tree():
+                return current_user.login, f"Automação Tree · {current_user.nome}"
             return current_user.login, current_user.nome
     except Exception:
         pass
@@ -397,6 +410,8 @@ def _usuario_atual(sistema=False):
 def _registrar(tipo, op, descricao, dados_ant=None, dados_nov=None, sistema=False):
     """Log an activity to registro_atividade."""
     u_login, u_nome = _usuario_atual(sistema)
+    if not sistema and _origem_tree() and descricao and not descricao.startswith("Automação Tree"):
+        descricao = f"Automação Tree: {descricao}"
 
     reg = RegistroAtividade(
         tipo=tipo,
@@ -410,6 +425,57 @@ def _registrar(tipo, op, descricao, dados_ant=None, dados_nov=None, sistema=Fals
         dados_novos=dados_nov,
     )
     db.session.add(reg)
+
+
+def reparar_area_turno_apagados(desde=None):
+    """Conserta quem perdeu setor/escala pelo bug do botão Ausência do Tree
+    (PUT só com status apagava area/turno, 16-17/12/2026). Usa o histórico:
+    a edição que levou para Ausência guardou area/turno de antes. Só restaura
+    quem continua sem o campo (idempotente). Devolve quantos consertou."""
+    desde = desde or datetime(2026, 12, 15)
+    registros = (
+        RegistroAtividade.query
+        .filter(RegistroAtividade.timestamp >= desde,
+                RegistroAtividade.tipo.in_(("edicao", "edicao_status")))
+        .order_by(RegistroAtividade.timestamp.asc())
+        .all()
+    )
+    consertados = 0
+    vistos = set()
+    for reg in registros:
+        if not reg.operador_id or reg.operador_id in vistos:
+            continue
+        antes, depois = _json_dict(reg.dados_anteriores), _json_dict(reg.dados_novos)
+        if depois.get("status") != "Ausência":
+            continue
+        perdeu_area = antes.get("area") and not depois.get("area")
+        perdeu_turno = antes.get("turno") and not depois.get("turno")
+        if not (perdeu_area or perdeu_turno):
+            continue
+        vistos.add(reg.operador_id)
+        colaborador = db.session.get(HCGig2, reg.operador_id)
+        if colaborador is None:
+            continue
+        mudou = []
+        if perdeu_area and not colaborador.area:
+            colaborador.area = antes["area"]
+            mudou.append(f"setor → {colaborador.area}")
+        if perdeu_turno and not colaborador.turno:
+            colaborador.turno = antes["turno"]
+            mudou.append(f"escala → {colaborador.turno}")
+        if mudou:
+            consertados += 1
+            _registrar(
+                "edicao", colaborador,
+                f"Correção automática: {'; '.join(mudou)} (apagados pelo botão Ausência do Tree)",
+                dados_ant=json.dumps({"area": "" if perdeu_area else colaborador.area or "",
+                                      "turno": "" if perdeu_turno else colaborador.turno or ""}),
+                dados_nov=json.dumps({"area": colaborador.area or "", "turno": colaborador.turno or ""}),
+                sistema=True,
+            )
+    if consertados:
+        db.session.commit()
+    return consertados
 
 
 def _ensure_destino_migrado(fc):
@@ -2109,8 +2175,13 @@ def atualizar_colaborador(item_id):
         # Só reavalia o rótulo "PIT Trainee" quando o cargo veio no payload (o
         # formulário de edição sempre manda); sem isso, mantém o que já estava.
         colaborador.pit_trainee = _cargo_normalizado(data.get("cargo")) == "PIT TRAINEE"
-    colaborador.area          = (data.get("area") or "").strip() or None
-    colaborador.turno         = (data.get("turno") or "").strip() or None
+    # Só mexe em área/turno quando vieram no payload. O formulário do LIST
+    # sempre manda (vazio = limpar); os botões do Tree (Ausência, LS) mandam só
+    # o status - antes isso apagava setor e escala de quem recebia Ausência.
+    if "area" in data:
+        colaborador.area = (data.get("area") or "").strip() or None
+    if "turno" in data:
+        colaborador.turno = (data.get("turno") or "").strip() or None
     if "presente_fc" in data:
         colaborador.presente_fc = _parse_bool(data.get("presente_fc"), default=True)
         colaborador.presenca_manual = True
