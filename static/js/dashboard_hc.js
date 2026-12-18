@@ -304,6 +304,7 @@ function renderPills(containerId, valores, campo) {
         filtros[campo] = (jaSelecionado && selecionados.length === 1) ? [] : [v];
       }
       carregarDashboard();
+      if (campo === "cargo") carregarQuadroVivo();
     };
     el.appendChild(btn);
   });
@@ -347,6 +348,11 @@ async function carregarDashboard() {
   renderPills("filterStatus",  data.filtros_disponiveis.status,   "status");
   renderPills("filterCargo",   data.filtros_disponiveis.cargos,   "cargo");
   renderPills("filterAgencia", data.filtros_disponiveis.agencias, "agencia");
+
+  // Como o filtro LS está contando o quadro (ver _quadro_por_origem no backend).
+  document.getElementById("dbVisaoLS").innerHTML = data.visao_ls === "real"
+    ? "<b>LS ligado · quadro real de agora:</b> quem foi emprestado sai do setor de origem e conta no setor onde está; quem chegou emprestado entra na conta."
+    : "<b>LS desligado · quadro de origem:</b> quem foi emprestado continua contando no setor dele; quem chegou emprestado não entra. Clique em LS para ver o quadro real.";
 
   // ── HC por Área (horizontal) ────────────────────────────────
   const areaLabels = Object.keys(data.por_area);
@@ -641,15 +647,121 @@ async function carregarPresenca(turno) {
     const d = await res.json();
     turnoPresenca = d.turno;
     renderPresenca(d);
+    carregarQuadroVivo();
   } catch (e) {
     document.getElementById("dbAchado").textContent = "Não deu para carregar a presença do turno. Tente atualizar a página.";
+    carregarQuadroVivo();
   }
 }
 
 document.getElementById("btnLimparFiltros").addEventListener("click", () => {
   filtros.area = []; filtros.turno = []; filtros.status = []; filtros.cargo = []; filtros.agencia = [];
   carregarDashboard();
+  carregarQuadroVivo();
 });
+
+// ── Quadro ao vivo: operacional + LS que chegou + VTE, por setor ──────
+const VIVO_CORES = { operacional: "#0a4c78", ls: "#6fa3d0", vte: "#d97706" };
+
+function totalNaPontaPlugin() {
+  return {
+    id: "total_na_ponta",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      const ultimo = chart.getDatasetMeta(chart.data.datasets.length - 1);
+      const totais = chart.$totais || [];
+      ultimo.data.forEach((bar, i) => {
+        ctx.save();
+        ctx.font = "700 13px Arial";
+        ctx.fillStyle = "#111827";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(fmtN(totais[i]), bar.x + 8, bar.y);
+        ctx.restore();
+      });
+    }
+  };
+}
+
+function renderQuadroVivo(d) {
+  const linhas = d.setores || [];
+  const labels = linhas.map(l => l.setor);
+  const series = [
+    ["operacional", "Operacionais"], ["ls", "LS que chegou"], ["vte", "VTE (HE)"],
+  ];
+  const datasets = series.map(([k, nome]) => ({
+    label: nome, data: linhas.map(l => l[k]), backgroundColor: VIVO_CORES[k],
+    borderRadius: 2, maxBarThickness: 34, stack: "agora",
+  }));
+  const id = "chartQuadroVivo";
+  if (charts[id]) {
+    // Atualiza no lugar (sem piscar a cada minuto).
+    charts[id].data.labels = labels;
+    charts[id].data.datasets.forEach((ds, i) => { ds.data = datasets[i].data; });
+    charts[id].$totais = linhas.map(l => l.total);
+    charts[id].$linhas = linhas;
+    charts[id].update();
+    return;
+  }
+  charts[id] = new Chart(document.getElementById(id), {
+    type: "bar",
+    plugins: [totalNaPontaPlugin()],
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, indexAxis: "y",
+      layout: { padding: { right: 40 } },
+      plugins: {
+        legend: { position: "bottom", labels: { boxWidth: 12, boxHeight: 12 } },
+        tooltip: {
+          callbacks: {
+            footer(items) {
+              const l = (charts[id].$linhas || [])[items[0].dataIndex];
+              if (!l) return "";
+              return `Alocados agora: ${l.total}` + (l.ls_saiu ? `\nEmprestados para outro setor: ${l.ls_saiu}` : "");
+            }
+          }
+        }
+      },
+      scales: {
+        x: { stacked: true, grid: { color: "#eef1f5" }, ticks: { precision: 0 } },
+        y: { stacked: true, grid: { display: false }, ticks: { font: { size: 12, weight: "600" }, color: "#111827" } }
+      },
+      onClick(evt, elements) {
+        if (!elements.length) return;
+        const setor = labels[elements[0].index];
+        window.location.href = listUrl({ area: setor, turno: turnoPresenca || "" });
+      }
+    }
+  });
+  charts[id].$totais = linhas.map(l => l.total);
+  charts[id].$linhas = linhas;
+}
+
+async function carregarQuadroVivo() {
+  const p = new URLSearchParams();
+  if (turnoPresenca) p.set("turno", turnoPresenca);
+  if (filtros.cargo.length) p.set("cargo", filtros.cargo.join(","));
+  const aviso = document.querySelector(".db-vivo");
+  try {
+    const res = await fetch(`/api/hc/dashboard/quadro-ao-vivo?${p.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = await res.json();
+    document.getElementById("dbVivoTurno").textContent = d.turno || "todos";
+    document.getElementById("dbVivoTotal").textContent = fmtN(d.total.total);
+    document.getElementById("dbVivoOper").textContent = fmtN(d.total.operacional);
+    document.getElementById("dbVivoLS").textContent = fmtN(d.total.ls);
+    document.getElementById("dbVivoVTE").textContent = fmtN(d.total.vte);
+    document.getElementById("dbVivoSaiu").textContent = fmtN(d.total.ls_saiu);
+    document.getElementById("dbVivoHora").textContent = `Ao vivo · atualizado às ${d.atualizado_em}`;
+    aviso.classList.remove("db-vivo-erro");
+    renderQuadroVivo(d);
+  } catch (e) {
+    aviso.classList.add("db-vivo-erro");
+    document.getElementById("dbVivoHora").textContent = "Sem conexão · tentando de novo";
+  }
+}
+setInterval(() => { if (!document.hidden) carregarQuadroVivo(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) carregarQuadroVivo(); });
 
 carregarDashboard();
 carregarPresenca();

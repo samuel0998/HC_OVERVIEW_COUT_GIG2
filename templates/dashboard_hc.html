@@ -93,6 +93,23 @@
     </div>
   </section>
 
+  <!-- ── QUADRO AO VIVO (alocação de agora) ────────────────────────── -->
+  <section class="db-painel" aria-labelledby="dbVivoTitulo">
+    <header class="db-painel-topo">
+      <h2 id="dbVivoTitulo">Quadro ao vivo por setor</h2>
+      <span class="db-vivo" aria-live="polite"><i class="db-vivo-ponto" aria-hidden="true"></i><span id="dbVivoHora">Carregando…</span></span>
+    </header>
+    <p class="db-vivo-sub">Quem está alocado em cada setor agora, no turno <b id="dbVivoTurno">—</b>: operacionais do setor + LS que chegou + VTE (HE). AA e PIT, atualiza sozinho a cada minuto.</p>
+    <dl class="db-ledger db-ledger-5">
+      <div><dt>Alocados agora</dt><dd id="dbVivoTotal">0</dd></div>
+      <div><dt><i class="db-dot" style="background:#0a4c78"></i> Operacionais</dt><dd id="dbVivoOper">0</dd></div>
+      <div><dt><i class="db-dot" style="background:#6fa3d0"></i> LS que chegou</dt><dd id="dbVivoLS">0</dd></div>
+      <div><dt><i class="db-dot" style="background:#d97706"></i> VTE (HE)</dt><dd id="dbVivoVTE">0</dd></div>
+      <div><dt>Emprestados (saíram)</dt><dd id="dbVivoSaiu">0</dd></div>
+    </dl>
+    <div class="db-canvas db-canvas-vivo"><canvas id="chartQuadroVivo" aria-label="Quadro alocado agora por setor"></canvas></div>
+  </section>
+
   <!-- ── QUADRO DO HC ─────────────────────────────────────────────── -->
   <section class="db-painel" aria-labelledby="dbQuadroTitulo">
     <header class="db-painel-topo">
@@ -107,6 +124,7 @@
       <div class="db-filtro"><span class="db-filtro-rotulo">Cargo</span><div id="filterCargo" class="db-chips"></div></div>
       <div class="db-filtro"><span class="db-filtro-rotulo">Agência</span><div id="filterAgencia" class="db-chips"></div></div>
       <p class="db-dica"><kbd>Ctrl</kbd> + clique seleciona vários valores no mesmo filtro. Clique numa barra para abrir a lista.</p>
+      <p id="dbVisaoLS" class="db-visao-ls"></p>
     </div>
 
     <dl class="db-ledger db-ledger-5">
@@ -276,6 +294,18 @@
 .db-lista li span { color: var(--db-muted); }
 .db-lista-compacta ul { columns: 1; }
 .db-lista-compacta { margin-top: 12px; }
+
+/* Quadro ao vivo */
+.db-vivo { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--db-muted); }
+.db-vivo-ponto { width: 10px; height: 10px; border-radius: 50%; background: #16a34a; position: relative; }
+.db-vivo-ponto::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #16a34a; animation: dbPulso 1.8s ease-out infinite; }
+.db-vivo.db-vivo-erro .db-vivo-ponto, .db-vivo.db-vivo-erro .db-vivo-ponto::after { background: var(--db-falta); }
+@keyframes dbPulso { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .db-vivo-ponto::after { animation: none; } }
+.db-vivo-sub { margin: -8px 0 14px; font-size: 14px; color: var(--db-muted); }
+.db-vivo-sub b { color: var(--db-ink); }
+.db-canvas-vivo { height: 300px; margin-top: 16px; }
+.db-visao-ls { margin: 6px 0 0; font-size: 13px; padding: 8px 12px; border-radius: 6px; background: var(--db-tint); color: var(--db-ink); }
 
 /* Quadro do HC */
 .db-filtros { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }

@@ -98,10 +98,10 @@ class TreeDadosTest(TreeTestBase):
         self.assertEqual(nomes_inbound, {"Op1", "Trein1"})
 
     def test_turno_adm_aparece_em_qualquer_turno_selecionado(self):
-        self._colaborador(nome_completo="AdmSempre", cargo="Analista", area="RME", turno="ADM", status="OPERACIONAL")
+        self._colaborador(nome_completo="AdmSempre", cargo="PIT", area="INBOUND", turno="ADM", status="OPERACIONAL")
         with self._como():
             resposta = self.client.get("/api/hc/tree?turno=RED NIGHT").get_json()
-        nomes = {item["nome_completo"] for item in resposta["areas"].get("RME", [])}
+        nomes = {item["nome_completo"] for item in resposta["areas"].get("INBOUND", [])}
         self.assertIn("AdmSempre", nomes)
 
     def test_turno_invalido_cai_pro_padrao_blue_day(self):
@@ -110,12 +110,18 @@ class TreeDadosTest(TreeTestBase):
             resposta = self.client.get("/api/hc/tree?turno=lixo-invalido").get_json()
         self.assertEqual(resposta["turno"], "BLUE DAY")
 
-    def test_sem_area_cai_num_balde_proprio(self):
+    def test_so_setores_operacionais_e_cargos_aa_pit(self):
+        """Pedido do usuário (18/12/2026): Tree só da operação."""
         self._colaborador(nome_completo="Perdido", cargo="Associado", area=None, turno="BLUE DAY")
+        self._colaborador(nome_completo="Facilities", cargo="Associado", area="FACILITIES", turno="BLUE DAY")
+        self._colaborador(nome_completo="Analista", cargo="Analista", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Aa", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Pit", cargo="PIT", area="C-RET", turno="BLUE DAY")
         with self._como():
             resposta = self.client.get("/api/hc/tree?turno=BLUE DAY").get_json()
-        self.assertIn("SEM ÁREA", resposta["areas"])
-        self.assertEqual(resposta["areas"]["SEM ÁREA"][0]["nome_completo"], "Perdido")
+        self.assertEqual(set(resposta["areas"]), {"INBOUND", "C-RET"})
+        nomes = {i["nome_completo"] for itens in resposta["areas"].values() for i in itens}
+        self.assertEqual(nomes, {"Aa", "Pit"})
 
     def test_pode_mover_reflete_can_edit(self):
         with self._como(can_edit=True):

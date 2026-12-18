@@ -161,3 +161,54 @@ class PessoasPorSetorTest(IndicadoresPresencaTest):
         self.assertEqual(sit[0], ("Pessoa 5", "Ausência aplicada"))
         self.assertEqual(len(sit), s["INBOUND"]["escalados"])
         self.assertEqual(s["INBOUND"]["ausencias"], 1)
+
+
+class FiltroLSDoQuadroTest(TreeTestBase):
+    """Exemplo do usuário: OUTBOUND tem 30, emprestou 2 -> sem o filtro LS
+    continua 30; com LS ligado vira 28 (e soma quem chegou emprestado)."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import date, timedelta
+        from models.lc_atual import LCAtual
+        LCAtual.__table__.create(db.engine)
+        volta = date.today() + timedelta(days=3)
+        for i in range(3):
+            self._colaborador(nome_completo=f"Out{i}", login=f"out{i}", cargo="Associado", area="OUTBOUND", turno="RED DAY")
+        # OUTBOUND emprestou 1 para o INBOUND
+        self._colaborador(nome_completo="Saiu", login="saiu", cargo="Associado", area="INBOUND", turno="RED DAY",
+                          status="LS", ls_area_origem="OUTBOUND", ls_turno_origem="RED DAY", ls_retorno_data=volta)
+        # INBOUND emprestou 2 para o OUTBOUND
+        for i in range(2):
+            self._colaborador(nome_completo=f"Veio{i}", login=f"veio{i}", cargo="PIT", area="OUTBOUND", turno="RED DAY",
+                              status="LS", ls_area_origem="INBOUND", ls_turno_origem="RED DAY", ls_retorno_data=volta)
+
+    def _outbound(self, status):
+        with self._como():
+            d = self.client.get(f"/api/hc/dashboard?area=OUTBOUND&status={status}").get_json()
+        return d
+
+    def test_sem_ls_e_o_quadro_de_origem(self):
+        d = self._outbound("OPERACIONAL")
+        self.assertEqual(d["cards"]["hc_total"], 4)  # 3 da casa + o emprestado volta a contar
+        self.assertEqual(d["visao_ls"], "origem")
+
+    def test_com_ls_e_o_quadro_real(self):
+        d = self._outbound("OPERACIONAL,LS")
+        self.assertEqual(d["cards"]["hc_total"], 5)  # 4 - 1 que saiu + 2 que vieram
+        self.assertEqual(d["status"]["LS"], 2)
+        self.assertEqual(d["visao_ls"], "real")
+
+    def test_so_ls_mostra_quem_esta_emprestado_no_setor(self):
+        self.assertEqual(self._outbound("LS")["cards"]["hc_total"], 2)
+
+    def test_quadro_ao_vivo(self):
+        self._colaborador(nome_completo="He", login="he1", cargo="Associado", area="OUTBOUND", turno="RED DAY", status="VTE")
+        self._colaborador(nome_completo="Fac", login="fac", cargo="Associado", area="FACILITIES", turno="RED DAY")
+        with self._como():
+            d = self.client.get("/api/hc/dashboard/quadro-ao-vivo?turno=RED DAY").get_json()
+        s = {x["setor"]: x for x in d["setores"]}
+        self.assertNotIn("FACILITIES", s)
+        self.assertEqual((s["OUTBOUND"]["operacional"], s["OUTBOUND"]["ls"], s["OUTBOUND"]["vte"],
+                          s["OUTBOUND"]["ls_saiu"], s["OUTBOUND"]["total"]), (3, 2, 1, 1, 6))
+        self.assertEqual((s["INBOUND"]["ls"], s["INBOUND"]["ls_saiu"]), (1, 2))

@@ -1599,20 +1599,19 @@ def tree_data():
         or_(HCGig2.turno == turno, HCGig2.turno == "ADM"),
     ).order_by(HCGig2.nome_completo.asc()).all()
 
-    areas = {area: [] for area in AREAS}
-    sem_area = []
+    # Pedido do usuário (18/12/2026): o Tree é só da operação - setores
+    # operacionais e cargos AA/PIT. Os demais setores/cargos (e quem está sem
+    # setor) não aparecem nem nos filtros.
+    colaboradores = [
+        c for c in colaboradores
+        if _cargo_eh(c.cargo, *CARGOS_DASHBOARD) and _area_operacional(c.area)
+    ]
+    areas = {area: [] for area in AREAS if area in AREAS_OPERACIONAIS}
     for colaborador in colaboradores:
-        item = colaborador.to_dict()
-        area_norm = (colaborador.area or "").strip().upper()
-        if area_norm in areas:
-            areas[area_norm].append(item)
-        else:
-            sem_area.append(item)
+        areas[(colaborador.area or "").strip().upper()].append(colaborador.to_dict())
 
     # Só manda pro front as áreas com gente - evita colunas vazias poluindo a árvore.
     areas_com_gente = {area: itens for area, itens in areas.items() if itens}
-    if sem_area:
-        areas_com_gente["SEM ÁREA"] = sem_area
 
     return jsonify({
         "turno": turno,
@@ -4921,6 +4920,95 @@ def aplicar_status_auditoria_fclm(item_id):
 # ── API: Dashboard ─────────────────────────────────────────────
 
 CARGOS_DASHBOARD = ("AA", "Associado", "PIT", "PIT Trainee")
+# Setores da operação (pedido do usuário, 18/12/2026): o Tree e o quadro ao
+# vivo do Dashboard só mostram estes. FACILITIES, INSUMOS, LP, RME etc. ficam fora.
+AREAS_OPERACIONAIS = ("INBOUND", "OUTBOUND", "TRANSFER IN", "TRANSFER OUT", "ICQA", "C-RET")
+
+
+def _area_operacional(area):
+    return (area or "").strip().upper() in AREAS_OPERACIONAIS
+
+
+class _VistaQuadro:
+    """Le o registro do HC trocando só setor/escala/status - nunca grava nada."""
+
+    def __init__(self, base, **troca):
+        self._base = base
+        self.__dict__.update(troca)
+
+    def __getattr__(self, nome):
+        return getattr(self._base, nome)
+
+
+def _emprestado_ls(r):
+    """Está em LS agora (inclusive LS guardado por baixo de um VTE) e sabemos a origem."""
+    return bool(r.ls_area_origem) and (r.status == "LS" or r.ls_por_baixo())
+
+
+def _quadro_por_origem(registros):
+    """Quadro "sem LS" (filtro LS desligado): quem foi emprestado volta a contar
+    no setor de origem, como OPERACIONAL; quem veio emprestado de outro setor sai
+    do setor onde está. Exemplo do usuário: OUTBOUND tem 30, emprestou 2 -> sem
+    LS continua 30; com LS ligado vira 28 (e 32 se tivesse recebido 2).
+    Empréstimo vindo de outro site (ls_site_origem) não é deste quadro."""
+    vista = []
+    for r in registros:
+        if r.status == "LS" and r.ls_area_origem:
+            if r.ls_site_origem:
+                continue
+            vista.append(_VistaQuadro(
+                r, area=r.ls_area_origem, turno=r.ls_turno_origem or r.turno, status="OPERACIONAL",
+            ))
+        else:
+            vista.append(r)
+    return vista
+
+
+def quadro_ao_vivo(registros, turno=None, areas=None):
+    """Quem está alocado em cada setor operacional AGORA: operacionais do próprio
+    setor + LS que entrou + VTE (HE) alocado. ls_saiu mostra quem o setor emprestou."""
+    setores = {a: {"setor": a, "operacional": 0, "ls": 0, "vte": 0, "ls_saiu": 0}
+               for a in AREAS_OPERACIONAIS if not areas or a in areas}
+    for r in registros:
+        area = (r.area or "").strip().upper()
+        no_turno = not turno or (r.turno or "").strip().upper() == turno
+        if area in setores and no_turno:
+            if r.status == "OPERACIONAL":
+                setores[area]["operacional"] += 1
+            elif r.status == "LS":
+                setores[area]["ls"] += 1
+            elif r.status == "VTE":
+                setores[area]["vte"] += 1
+        if _emprestado_ls(r):
+            origem = (r.ls_area_origem or "").strip().upper()
+            turno_origem = (r.ls_turno_origem or r.turno or "").strip().upper()
+            if origem in setores and (not turno or turno_origem == turno) and not r.ls_site_origem:
+                setores[origem]["ls_saiu"] += 1
+    linhas = list(setores.values())
+    for l in linhas:
+        l["total"] = l["operacional"] + l["ls"] + l["vte"]
+    return linhas
+
+
+@hc_bp.route("/api/hc/dashboard/quadro-ao-vivo", methods=["GET"])
+@login_required
+def dashboard_quadro_ao_vivo():
+    turno = (request.args.get("turno") or "").strip().upper()
+    if turno not in TURNOS:
+        turno = ""
+    f_cargo = _parse_multi_filtro(request.args.get("cargo", ""))
+    todos = HCGig2.query.all()
+    _aplicar_regra_hc_atual(todos)
+    todos = [r for r in todos if _cargo_eh(r.cargo, *CARGOS_DASHBOARD)]
+    if f_cargo:
+        todos = [r for r in todos if r.cargo in f_cargo]
+    setores = quadro_ao_vivo(todos, turno or None)
+    return jsonify({
+        "turno": turno,
+        "setores": setores,
+        "total": {k: sum(s[k] for s in setores) for k in ("operacional", "ls", "vte", "ls_saiu", "total")},
+        "atualizado_em": datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M:%S"),
+    })
 
 
 @hc_bp.route("/api/hc/dashboard", methods=["GET"])
@@ -4940,7 +5028,11 @@ def dashboard_data():
     # tudo aqui - cards, gráficos, filtros e LC.
     todos = [r for r in todos if _cargo_eh(r.cargo, *CARGOS_DASHBOARD)]
 
-    registros = todos
+    # Filtro LS (pedido do usuário, 18/12/2026): ligado = quadro real de agora
+    # (emprestado sai da origem e entra no destino); desligado = quadro de
+    # origem, sem empréstimo nenhum.
+    ls_ligado = "LS" in f_status
+    registros = todos if ls_ligado else _quadro_por_origem(todos)
     if f_area:
         registros = [r for r in registros if (r.area or "") in f_area]
     if f_turno:
@@ -5099,6 +5191,7 @@ def dashboard_data():
             "cargos":   ["Associado", "PIT"],
             "agencias": agencias_disponiveis,
         },
+        "visao_ls": "real" if ls_ligado else "origem",
         "filtros_ativos": {"area": f_area, "turno": f_turno, "status": f_status, "cargo": f_cargo, "agencia": f_agencia},
         "lc": {
             "cards": {
