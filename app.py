@@ -7,6 +7,7 @@ from flask_login import LoginManager, current_user, logout_user
 
 from config import Config
 from models import db
+from models.migracao import migracao as _migracao
 from routes.auth import auth_bp
 from routes.central import central_bp
 from routes.hc import hc_bp
@@ -250,7 +251,7 @@ def _migrate_portal_ticket_claims_for_fc(fc):
     """So' adiciona colunas hcview_* - nunca cria nem recria a tabela (ferramenta externa).
     Se a tabela nao existir nessa FC, pula sem erro."""
     engine = _ticket_engine_for_fc(fc)
-    with engine.begin() as conn:
+    with _migracao(engine) as conn:
         existe = conn.execute(db.text(
             "SELECT 1 FROM information_schema.tables "
             "WHERE table_schema = 'public' AND table_name = 'portal_ticket_claims'"
@@ -271,7 +272,7 @@ def _migrate_portal_ticket_claims_for_fc(fc):
 
 def _migrate_hc_table_for_fc(fc):
     engine = db.engines[fc]
-    with engine.begin() as conn:
+    with _migracao(engine) as conn:
         conn.execute(db.text("ALTER TABLE hc_gig2 ADD COLUMN IF NOT EXISTS status_liberacao VARCHAR(100)"))
         conn.execute(db.text("ALTER TABLE hc_gig2 ALTER COLUMN login DROP NOT NULL"))
         conn.execute(db.text("ALTER TABLE hc_gig2 ALTER COLUMN area DROP NOT NULL"))
@@ -289,7 +290,8 @@ def _migrate_hc_table_for_fc(fc):
             "SET presente_fc = TRUE "
             "WHERE presenca_manual = FALSE "
             "AND status = 'OPERACIONAL' "
-            "AND UPPER(cargo) IN ('AA', 'ASSOCIADO')"
+            "AND UPPER(cargo) IN ('AA', 'ASSOCIADO') "
+            "AND presente_fc IS NOT TRUE"
         ))
         # AA e Associado sao o mesmo cargo; TRANSFERIN e TRANSFER IN a mesma area.
         res_cargo = conn.execute(db.text(
@@ -358,7 +360,7 @@ def _migrate_tickets_table_for_fc(fc):
     nao existir nessa FC, pula sem erro: a integracao de tickets fica indisponivel ali
     ate a ferramenta externa provisiona-la."""
     engine = _ticket_engine_for_fc(fc)
-    with engine.begin() as conn:
+    with _migracao(engine) as conn:
         existe = conn.execute(db.text(
             "SELECT 1 FROM information_schema.tables "
             "WHERE table_schema = 'public' AND table_name = 'tickets'"
@@ -399,7 +401,7 @@ def _migrate_tickets_table_for_fc(fc):
 
 def _migrate_lc_table_for_fc(fc):
     engine = db.engines[fc]
-    with engine.begin() as conn:
+    with _migracao(engine) as conn:
         conn.execute(db.text("ALTER TABLE lc_atual ADD COLUMN IF NOT EXISTS week VARCHAR(20)"))
         conn.execute(db.text("ALTER TABLE lc_atual ADD COLUMN IF NOT EXISTS fc VARCHAR(20)"))
         conn.execute(db.text("ALTER TABLE lc_atual ADD COLUMN IF NOT EXISTS rate_na_lc VARCHAR(50)"))
@@ -415,7 +417,7 @@ def _migrate_operadores_table():
     tabelas_gig2 = set(sa_inspect(db.engines["GIG2"]).get_table_names())
     for tabela in ("fclm_presenca_snapshots", "fclm_verificacoes_turno"):
         print(f"[MIGRATION:GIG2] Tabela {tabela} (auditoria FCLM no Tree): {'ok' if tabela in tabelas_gig2 else 'NAO CRIADA'}.")
-    with db.engines["GIG2"].begin() as conn:
+    with _migracao(db.engines["GIG2"]) as conn:
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_hcview BOOLEAN DEFAULT FALSE"))
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_level_hcview VARCHAR(20)"))
         # Bloqueio GLOBAL de acesso (controle centralizado - ver models/central_auth.py):

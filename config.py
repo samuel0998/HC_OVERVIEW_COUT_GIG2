@@ -114,6 +114,9 @@ class Config:
     }
     DEFAULT_FC = os.getenv("DEFAULT_FC", "GIG2")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Conexao derrubada pelo Postgres (restart/deploy do banco) e' testada antes
+    # de usar, em vez de a requisicao ficar pendurada numa conexao morta.
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 1800}
     # Integração FCLM (Tampermonkey -> auditoria do Tree): por padrão aceita o
     # envio sem chave e só valida o FC. "1" passa a exigir a chave da aplicação
     # 'fclm-presenca' do controle central.
