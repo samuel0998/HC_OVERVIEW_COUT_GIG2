@@ -680,11 +680,31 @@ function renderFichaVivo(res) {
         ['Último processo', up ? `<strong>${escFclm(up.proc)}</strong>${up.fn ? ' ♦ ' + escFclm(up.fn) : ''}` : '<span class="ficha-muted">sem função lançada nas últimas 14 h</span>'],
         ['Desde → até', up ? `${escFclm(up.start)} → ${escFclm(up.end)} (${up.direct ? 'direto' : 'indireto'})` : ''],
         ['Rate últimos 60 min', d.rate ? `<strong>${d.rate.por_hora} un/h</strong> · ${escFclm(d.rate.acao)} (${d.rate.unidades} un)` : '<span class="ficha-muted">sem bipes EACH no período</span>'],
-        ['Último bipe', b ? `<span class="${cls}">${escFclm(b.hora)} · há ${b.min_atras} min</span>` : '<span class="ficha-bad">nenhum bipe hoje</span>'],
+        ['Último bipe', b ? `<span class="${cls}">${escFclm(b.hora)} · há ${b.min_atras} min</span>` : '<span class="ficha-bad">nenhum bipe nas últimas 14 h</span>'],
         ['Ação / unidade', b ? `${escFclm(b.acao)} · ${escFclm(b.unidade)} · qtd ${escFclm(b.qtd)}` : ''],
         ['Item / ferramenta', b ? `${escFclm(b.item)} · ${escFclm(b.ferramenta)} · ${escFclm(b.classe)}` : ''],
         ['Time on Task hoje', escFclm(d.time_on_task)],
     ])}</div>`;
+    const t = d.time_on_off;
+    if (t) {
+        const fmtMin = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
+        h += `<h4>Tempo produtivo · Time ON / Time OFF</h4>
+          <div class="ficha-onoff">
+            <div><span class="onoff-dot on"></span>Time ON <strong>${fmtMin(t.on_min)}</strong></div>
+            <div><span class="onoff-dot off"></span>Time OFF <strong>${fmtMin(t.off_min)}</strong></div>
+            <div>Produtivo <strong>${String(t.pct_on).replace('.', ',')}%</strong></div>
+          </div>
+          <div class="onoff-barra" role="img" aria-label="Linha do tempo de ${t.inicio} a ${t.fim}: roxo produtivo, azul parado">
+            ${t.linha.map(x => `<span class="onoff-${x.tipo}" style="left:${x.x}%;width:${Math.max(x.w, 0.4)}%" title="${x.tipo === 'on' ? 'Produtivo' : 'Parado'} ${x.de}–${x.ate}"></span>`).join('')}
+          </div>
+          <div class="onoff-eixo"><span>${t.inicio}</span><span>${t.fim}</span></div>
+          <p class="ficha-muted" style="margin:4px 0 6px;">Em processo direto: mais de ${t.limite_min} min sem bipe conta como Time OFF.</p>`;
+        if (t.paradas.length) {
+            h += '<div class="ficha-tab"><table><tr><th>Parado</th><th>Tempo</th><th>Processo</th><th>Motivo</th></tr>'
+                + t.paradas.map(p => `<tr><td>${escFclm(p.inicio)} → ${escFclm(p.fim)}</td><td><strong>${p.min} min</strong></td><td>${escFclm(p.processo)}</td><td>${escFclm(p.fonte)}</td></tr>`).join('')
+                + '</table></div>';
+        }
+    }
     if ((d.funcoes || []).length) {
         h += '<h4>Últimas funções</h4><div class="ficha-tab"><table><tr><th>Processo ♦ Função</th><th>Início</th><th>Fim</th><th>Dur.</th></tr>'
             + d.funcoes.map(f => `<tr><td>${escFclm(f.processo)}${f.funcao ? ' ♦ ' + escFclm(f.funcao) : ''}</td><td>${escFclm(f.inicio)}</td><td>${escFclm(f.fim)}</td><td>${escFclm(f.duracao)}</td></tr>`).join('')
@@ -1229,5 +1249,13 @@ button.tv-kpi:hover { background: #f6f9fc; }
     .tv-linha { flex-direction: column; align-items: flex-start; }
     .tree-area-col { width: 240px; flex-basis: 240px; }
 }
+.ficha-onoff { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin: 4px 0 8px; }
+.ficha-onoff strong { font-size: 15px; margin-left: 4px; }
+.onoff-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.onoff-dot.on, .onoff-on { background: #8e24aa; }
+.onoff-dot.off, .onoff-off { background: #4fc3f7; }
+.onoff-barra { position: relative; height: 18px; background: #f1f3f6; border-radius: 3px; overflow: hidden; }
+.onoff-barra span { position: absolute; top: 0; bottom: 0; }
+.onoff-eixo { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; margin-top: 2px; }
 </style>
 {% endblock %}

@@ -100,6 +100,17 @@ def classificar_fora_do_turno(turno_hc, momento, horarios):
     return "he", fim.strftime("%H:%M"), f"depois do fim do turno ({fim:%H:%M})"
 
 
+def inicio_turno_auditado(turno, horarios, referencia):
+    """Início (datetime SP) do turno auditado que está correndo em `referencia`."""
+    ini = inicio_turno(turno, (horarios or {}).get((turno or "").upper()))
+    if ini is None or referencia is None:
+        return None
+    inicio = referencia.replace(hour=ini[0], minute=ini[1], second=0, microsecond=0)
+    if inicio > referencia + timedelta(minutes=TOLERANCIA_FIM_TURNO_MIN):
+        inicio -= timedelta(days=1)
+    return inicio
+
+
 def motivo_sem_producao(p):
     """Quem é de outro turno só conta como HE (e só pode virar VTE) se produziu
     no dia. Regras do usuário (16/12/2026):
@@ -438,8 +449,20 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         por_id[c.id] = overlay
         if not no_turno:
             # Última atividade: fim do último segmento (verificação) ou a coleta.
-            momento = _momento_atividade(p.get("ultimo_fim"), momento_verificacao if fonte == "login" else momento_retrato)
+            referencia = momento_verificacao if fonte == "login" else momento_retrato
+            momento = _momento_atividade(p.get("ultimo_fim"), referencia)
             situacao, fim, motivo = classificar_fora_do_turno(turno_hc, momento, horarios)
+            # Caso real (pedrowpa, 19/12/2026): trabalhou a noite anterior até
+            # 05:37 e bateu a saída; a auditoria do DAY das 07:00 pegava essa
+            # atividade (as 14 h do FCLM) e mostrava HE. Quem encerrou ANTES do
+            # turno auditado começar e não está no relógio não é HE deste turno.
+            inicio_aud = inicio_turno_auditado(turno, horarios, referencia)
+            if (situacao == "he" and inicio_aud is not None and momento is not None
+                    and not p.get("no_relogio")
+                    and momento < inicio_aud - timedelta(minutes=TOLERANCIA_FIM_TURNO_MIN)):
+                situacao = "turno_anterior"
+                motivo = (f"encerrou {momento:%d/%m %H:%M} e bateu a saída, antes do início "
+                          f"deste turno ({inicio_aud:%H:%M}) - não é HE de {turno}")
             if situacao == "he":
                 sem = motivo_sem_producao(p)
                 if sem:

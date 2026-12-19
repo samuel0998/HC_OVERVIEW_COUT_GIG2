@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.6
+// @version      1.6.7
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -82,11 +82,61 @@
     const empIds = Object.keys(cont).sort((a, b) => cont[b] - cont[a]);
     return { segs, tot: tot.replace(/\s+/g, ' ').trim(), foto, empId: empIds[0] || '', empIds };
   }
+  // Time ON / Time OFF (regra do usuário, 19/12/2026): dentro de um processo
+  // DIRETO, mais de 10 min sem bipe = tempo improdutivo (Time OFF); o resto do
+  // tempo no processo direto é o ciclo produtivo (Time ON). Trecho que o
+  // próprio FCLM já pinta como indireto dentro de um processo direto (o Pick
+  // azul no Time Details) também é Time OFF.
+  const LIMITE_PARADO_MIN = 10;
+  function segTime(s, ref) {
+    const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})-(\d{1,2}):(\d\d)(?::(\d\d))?/);
+    if (!m) return null;
+    const d = new Date(ref.getFullYear(), +m[1] - 1, +m[2], +m[3], +m[4], +(m[5] || 0));
+    if (d - ref > 86400000) d.setFullYear(d.getFullYear() - 1);
+    return d;
+  }
+  const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  function tempoOnOff(fsegs, evs, now) {
+    const procDireto = new Set(fsegs.filter((s) => s.direct).map((s) => s.proc));
+    const limite = LIMITE_PARADO_MIN * 60000;
+    let on = 0, off = 0;
+    const trechos = [], paradas = [];
+    const marcar = (a, b, tipo, proc, fonte) => {
+      if (b <= a) return;
+      if (tipo === 'on') on += b - a; else { off += b - a; paradas.push({ inicio: hhmm(a), fim: hhmm(b), min: Math.round((b - a) / 60000), processo: proc, fonte }); }
+      const ult = trechos[trechos.length - 1];
+      if (ult && ult.tipo === tipo && ult.b.getTime() === a.getTime()) ult.b = b; else trechos.push({ a, b, tipo });
+    };
+    fsegs.forEach((s) => {
+      if (!procDireto.has(s.proc)) return;
+      const a = segTime(s.start, now); const b = s.end ? segTime(s.end, now) : now;
+      if (!a || !b || b <= a) return;
+      if (!s.direct) { marcar(a, b, 'off', s.proc, 'FCLM: indireto no processo'); return; }
+      let cur = a;
+      evs.filter((e) => e._t > a && e._t <= b).map((e) => e._t).concat([b]).forEach((t) => {
+        marcar(cur, t, (t - cur) > limite ? 'off' : 'on', s.proc, `sem bipe > ${LIMITE_PARADO_MIN} min`);
+        cur = t;
+      });
+    });
+    if (!trechos.length) return null;
+    const ini = trechos[0].a, fim = trechos[trechos.length - 1].b, total = Math.max(fim - ini, 1);
+    // Paradas seguidas do mesmo processo viram uma só na lista.
+    const lista = [];
+    paradas.forEach((p) => { const u = lista[lista.length - 1]; if (u && u.fim === p.inicio && u.processo === p.processo) { u.fim = p.fim; u.min += p.min; } else lista.push(Object.assign({}, p)); });
+    return {
+      on_min: Math.round(on / 60000), off_min: Math.round(off / 60000),
+      pct_on: on + off ? Math.round((on / (on + off)) * 1000) / 10 : 0,
+      limite_min: LIMITE_PARADO_MIN, inicio: hhmm(ini), fim: hhmm(fim),
+      paradas: lista.slice(-15).reverse(),
+      linha: trechos.map((t) => ({ tipo: t.tipo, de: hhmm(t.a), ate: hhmm(t.b), x: Math.round(((t.a - ini) / total) * 1000) / 10, w: Math.round(((t.b - t.a) / total) * 1000) / 10 })),
+    };
+  }
   // Ficha do Tree: tudo o que o script sabe de UMA pessoa, já resumido.
   // fetchText(url) -> texto; fetchFoto(url) -> dataURL ('' se não der).
   async function montarDetalhe(fetchText, fetchFoto, wh, id, rateMin) {
     const r = dayRange();
-    const [html, csv] = await Promise.all([fetchText(tdUrl(wh, id, lastHoursRange(14))), fetchText(adUrl(wh, id, r, 'CSV'))]);
+    // Bipes nas mesmas 14 h dos segmentos: turno da noite passa da meia-noite.
+    const [html, csv] = await Promise.all([fetchText(tdUrl(wh, id, lastHoursRange(14))), fetchText(adUrl(wh, id, lastHoursRange(14), 'CSV'))]);
     const td = parseTimeDetails(html);
     const fsegs = td.segs.filter((s) => s.type === 'function');
     const clock = td.segs.filter((s) => s.type === 'clock');
@@ -107,6 +157,7 @@
       ultimo_processo: fsegs.length ? fsegs[fsegs.length - 1] : null,
       funcoes: fsegs.slice(-10).reverse().map((s) => ({ processo: s.proc, funcao: s.fn, inicio: s.start, fim: s.end, duracao: s.dur, direto: s.direct })),
       time_on_task: td.tot,
+      time_on_off: tempoOnOff(fsegs, evs, now),
       ultimo_bipe: last ? Object.assign(ev(last), { min_atras: Math.round((now - last._t) / 60000) }) : null,
       bipes: evs.slice(-10).reverse().map(ev),
       rate: mainJA ? { por_hora: Math.round((mainJA[1] / spanH) * 10) / 10, acao: mainJA[0], unidades: mainJA[1], minutos: rateMin } : null,

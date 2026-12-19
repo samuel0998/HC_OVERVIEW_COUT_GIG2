@@ -102,6 +102,22 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([x["login"] for x in r["he"]], ["bnoite"])
         self.assertTrue(r["por_id"][2]["he"])
 
+    def test_noite_anterior_encerrada_nao_e_he_do_day(self):
+        """Caso pedrowpa (19/12/2026): BLUE NIGHT trabalhou a noite de 18/12 (dia
+        RED) até 05:37 e bateu a saída. Na auditoria do RED DAY das 07:00 isso
+        não é HE deste turno. Quem ainda está no relógio continua sendo HE."""
+        hc = [_hc(1, "Pedro Noite", "OUTBOUND", turno="BLUE NIGHT", login="pedrowpa"),
+              _hc(2, "Caio Ficou", "OUTBOUND", turno="BLUE NIGHT", login="caio")]
+        base = {"presente": True, "setor": "Outbound", "processo": "Ship Dock Support", "mapeamento": True}
+        verif = [dict(base, hc_id=1, login="pedrowpa", ultimo_fim="12/19-05:37:38", no_relogio=False),
+                 dict(base, hc_id=2, login="caio", ultimo_fim="12/19-05:37:38", no_relogio=True)]
+        r = auditar_presenca(hc, [], "RED DAY", verificacao=verif,
+                             horarios={"RED DAY": (7, 0), "BLUE NIGHT": (19, 0)},
+                             momento_verificacao=datetime(2026, 12, 19, 8, 41))
+        self.assertEqual([x["login"] for x in r["he"]], ["caio"])
+        self.assertEqual([x["login"] for x in r["turno_anterior"]], ["pedrowpa"])
+        self.assertFalse(r["por_id"][1]["he"])
+
     def test_sobrenome_cortado_pelo_fclm_casa(self):
         hc = [_hc(1, "Jessica Fernanda Duarte dos Santos", "INBOUND", turno="RED DAY", login="wfernaje"),
               _hc(2, "Jessica Fernanda Duarte Sampaio", "OUTBOUND", turno="RED DAY", login="jsampaio")]
