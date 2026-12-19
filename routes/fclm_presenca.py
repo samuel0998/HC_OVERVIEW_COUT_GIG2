@@ -17,6 +17,7 @@ from sqlalchemy import select
 from models import db, get_current_fc
 from models.fclm_presenca import (
     elegivel_auditoria,
+    FCLMDerrubado,
     FCLMPresencaSnapshot,
     FCLMVerificacaoTurno,
     auditar_presenca,
@@ -348,6 +349,7 @@ def auditoria_fclm_tree():
         horarios=_horarios_turnos(),
         momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
         momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
+        derrubados=_derrubados_ativos(fc, turno),
     )
     referencia = snap.coletado_em if snap else verif.coletado_em
     verif_info = None
@@ -380,11 +382,87 @@ def auditoria_fclm_tree():
         "he": resultado["he"],
         "turno_anterior": resultado["turno_anterior"],
         "sem_producao": resultado["sem_producao"],
+        "pendurados": resultado["pendurados"],
         "tratados": resultado["tratados"],
         "casamento": resultado["casamento"],
         "casados_por_login": resultado["casados_por_login"],
         "casados_por_nome": resultado["casados_por_nome"],
     })
+
+
+def _derrubados_ativos(fc, turno):
+    """{hc_id: dados da derrubada} do turno auditado (vale por VERIFICACAO_VALIDA_HORAS)."""
+    if not turno:
+        return {}
+    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
+    linhas = (FCLMDerrubado.query.filter_by(fc=fc, turno=turno)
+              .filter(FCLMDerrubado.derrubado_em >= limite)
+              .order_by(FCLMDerrubado.derrubado_em.asc()).all())
+    return {d.hc_id: d.to_dict() for d in linhas}
+
+
+def _quem_sou():
+    nome = getattr(current_user, "nome", "") or ""
+    login = getattr(current_user, "login", "") or getattr(current_user, "username", "") or ""
+    return (f"{nome} ({login})" if nome and login else (nome or login or "Tree"))[:100]
+
+
+@fclm_bp.route("/api/hc/tree/auditoria-fclm/derrubar", methods=["POST"])
+@login_required
+def derrubar_pendurados():
+    """Derruba da auditoria quem está pendurado no FCLM (ex.: Time Off Task de
+    outro turno). Só a auditoria muda: o HC e o FCLM ficam como estão."""
+    if not (current_user.can_lc_tree and current_user.can_edit):
+        return jsonify({"erro": "Acesso negado."}), 403
+    data = request.get_json(silent=True) or {}
+    turno = (data.get("turno") or "").strip().upper()
+    if turno not in TURNOS_OPERACIONAIS:
+        return jsonify({"erro": "Turno inválido."}), 400
+    ids = []
+    for x in data.get("ids") or []:
+        try:
+            ids.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    if not ids:
+        return jsonify({"erro": "Ninguém para derrubar."}), 400
+    fc = get_current_fc()
+    motivos = data.get("motivos") or {}
+    ja = _derrubados_ativos(fc, turno)
+    quem = _quem_sou()
+    feitos = 0
+    for c in HCGig2.query.filter(HCGig2.id.in_(ids)).all():
+        if c.id in ja:
+            continue
+        db.session.add(FCLMDerrubado(
+            fc=fc, turno=turno, hc_id=c.id, login=(c.login or "")[:50], nome=(c.nome_completo or "")[:150],
+            processo=str(motivos.get(str(c.id), {}).get("processo") or "")[:150],
+            motivo=str(motivos.get(str(c.id), {}).get("motivo") or "pendurado no FCLM (derrubado no Tree)")[:300],
+            derrubado_por=quem,
+        ))
+        feitos += 1
+    db.session.commit()
+    return jsonify({"mensagem": f"{feitos} pessoa(s) derrubada(s) da auditoria de {turno}.", "derrubados": feitos})
+
+
+@fclm_bp.route("/api/hc/tree/auditoria-fclm/derrubados/<int:derrubado_id>", methods=["POST", "DELETE"])
+@login_required
+def tratar_derrubado(derrubado_id):
+    """POST = marcar como tratado (continua fora da produção); DELETE = desfazer."""
+    if not (current_user.can_lc_tree and current_user.can_edit):
+        return jsonify({"erro": "Acesso negado."}), 403
+    d = FCLMDerrubado.query.filter_by(id=derrubado_id, fc=get_current_fc()).first()
+    if d is None:
+        return jsonify({"erro": "Registro não encontrado."}), 404
+    if request.method == "DELETE":
+        db.session.delete(d)
+        db.session.commit()
+        return jsonify({"mensagem": "Derrubada desfeita: a pessoa volta para a auditoria."})
+    d.tratado = True
+    d.tratado_em = datetime.utcnow()
+    d.tratado_por = _quem_sou()
+    db.session.commit()
+    return jsonify({"mensagem": "Marcado como tratado."})
 
 
 def _turno_padrao_dashboard(fc):
@@ -444,6 +522,7 @@ def dashboard_presenca():
         horarios=_horarios_turnos(),
         momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
         momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
+        derrubados=_derrubados_ativos(fc, turno),
     )
     ind = indicadores_presenca(colaboradores, auditoria, turno)
     return jsonify({

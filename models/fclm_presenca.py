@@ -294,8 +294,44 @@ def _cortado(a, b):
     return len(curto) >= 2 and len(curto) < len(longo) and longo.startswith(curto)
 
 
+class FCLMDerrubado(db.Model):
+    """Pessoa de outro turno "pendurada" no FCLM (ex.: esqueceu logada em Time
+    Off Task) que o Tree derrubou da auditoria (pedido do usuário, 19/12/2026).
+    Vale para o turno auditado (VERIFICACAO_VALIDA_HORAS): sai de HE / sem
+    produção / turno anterior, não aparece como produzindo e vai para o
+    relatório "Pendurados para tratar". Não muda nada no HC nem no FCLM."""
+
+    __bind_key__ = "GIG2"
+    __tablename__ = "fclm_derrubados"
+    __table_args__ = {"extend_existing": True}
+
+    id = db.Column(db.Integer, primary_key=True)
+    fc = db.Column(db.String(20), nullable=False, index=True)
+    turno = db.Column(db.String(30), nullable=False, index=True)
+    hc_id = db.Column(db.Integer, nullable=False, index=True)
+    login = db.Column(db.String(50), nullable=True)
+    nome = db.Column(db.String(150), nullable=True)
+    processo = db.Column(db.String(150), nullable=True)
+    motivo = db.Column(db.String(300), nullable=True)
+    derrubado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+    derrubado_por = db.Column(db.String(100), nullable=True)
+    tratado = db.Column(db.Boolean, default=False, nullable=False)
+    tratado_em = db.Column(db.DateTime, nullable=True)
+    tratado_por = db.Column(db.String(100), nullable=True)
+
+    def to_dict(self):
+        def iso(d):
+            return d.strftime("%Y-%m-%dT%H:%M:%SZ") if d else ""
+        return {
+            "derrubado_id": self.id, "derrubado_em": iso(self.derrubado_em), "derrubado_por": self.derrubado_por or "",
+            "motivo_derrubada": self.motivo or "", "processo_derrubada": self.processo or "",
+            "tratado": bool(self.tratado), "tratado_em": iso(self.tratado_em), "tratado_por": self.tratado_por or "",
+        }
+
+
 def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
-                     horarios=None, momento_retrato=None, momento_verificacao=None):
+                     horarios=None, momento_retrato=None, momento_verificacao=None,
+                     derrubados=None):
     """Compara o HC (todos os colaboradores ativos do FC) com o retrato do FCLM.
 
     verificacao: resultados da consulta login a login do turno (ver
@@ -377,7 +413,8 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
 
     turno = (turno or "").strip().upper()
     por_id, faltas, ls_detectados, outro_turno = {}, [], [], []
-    he, turno_anterior, sem_producao = [], [], []
+    he, turno_anterior, sem_producao, pendurados = [], [], [], []
+    derrubados = derrubados or {}
     tratados = {"ls": 0, "he": 0}
     for c in colaboradores:
         turno_hc = (c.turno or "").strip().upper()
@@ -438,6 +475,12 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             "horas": p.get("horas"),
             "no_relogio": p.get("no_relogio"),
         }
+        # Bateu a saída (verificação por login: último registro do relógio é
+        # off-clock). Veio ao turno (presença conta), mas não está produzindo.
+        if p.get("no_relogio") is False and fonte == "login":
+            saida = _momento_atividade(p.get("ultimo_fim"), momento_verificacao)
+            overlay["saiu"] = True
+            overlay["hora_saida"] = saida.strftime("%d/%m %H:%M") if saida else ""
         if area_fclm and area_hc in AREAS_COMPARAVEIS and area_fclm != area_hc:
             overlay["ls_detectado"] = True
             overlay["area_origem"] = area_hc
@@ -467,14 +510,25 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
                 sem = motivo_sem_producao(p)
                 if sem:
                     situacao, motivo = "sem_producao", sem
-            overlay["situacao_turno"] = situacao or ""
             overlay["fim_turno"] = fim
-            overlay["motivo_turno"] = motivo
             overlay["hora_atividade"] = momento.strftime("%d/%m %H:%M") if momento else ""
+            derrubada = derrubados.get(c.id)
+            if derrubada is not None:
+                # Derrubado no Tree: pendurado, não é HE nem produção deste turno.
+                overlay.update(derrubada)
+                overlay["pendurado"] = True
+                overlay["situacao_original"] = situacao or ""
+                overlay["motivo_original"] = motivo
+                situacao = "pendurado"
+                motivo = derrubada.get("motivo_derrubada") or "derrubado no Tree"
+            overlay["situacao_turno"] = situacao or ""
+            overlay["motivo_turno"] = motivo
             overlay["he"] = situacao == "he"
             item = {**_resumo_hc(c), **overlay}
             outro_turno.append(item)
-            if situacao == "he" and (c.status == "VTE" or getattr(c, "status_agendado", None) == "VTE"):
+            if situacao == "pendurado":
+                pendurados.append(item)
+            elif situacao == "he" and (c.status == "VTE" or getattr(c, "status_agendado", None) == "VTE"):
                 tratados["he"] += 1  # VTE já confirmado: sai do relatório
             elif situacao == "he":
                 he.append(item)
@@ -492,6 +546,7 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
         "he": he,
         "turno_anterior": turno_anterior,
         "sem_producao": sem_producao,
+        "pendurados": pendurados,
         "tratados": tratados,
         "casamento": "login" if por_fclm_id else "nome",
         "casados_por_login": sum(1 for v in casado_por.values() if v == "login"),
@@ -543,7 +598,7 @@ def indicadores_presenca(colaboradores, auditoria, turno):
         return setores.setdefault(nome, {
             "setor": nome, "escalados": 0, "presentes": 0, "faltas": 0, "a_confirmar": 0, "vto": 0,
             "aa_presentes": 0, "pit_presentes": 0, "ls_saiu": 0, "ls_entrou": 0, "he": 0,
-            "ausencias": 0, "pessoas": [],
+            "ausencias": 0, "saiu": 0, "pessoas": [],
         })
 
     presentes = {"AA": 0, "PIT": 0}
@@ -588,6 +643,9 @@ def indicadores_presenca(colaboradores, auditoria, turno):
             faltas_lista.append({**resumo, "motivo": situacao})
         elif visto:
             situacao = "presente"
+            if (por_id.get(c.id) or {}).get("saiu"):
+                situacao = "presente · já saiu"
+                s["saiu"] += 1
             s["presentes"] += 1
             s["aa_presentes" if cargo == "AA" else "pit_presentes"] += 1
             presentes[cargo] += 1
@@ -606,13 +664,14 @@ def indicadores_presenca(colaboradores, auditoria, turno):
         return round(p * 100.0 / e, 1) if e else None
 
     linhas = []
-    ordem = {"Ausência aplicada": 0, "falta pelo login": 1, "a confirmar": 2, "presente": 3}
+    ordem = {"Ausência aplicada": 0, "falta pelo login": 1, "a confirmar": 2, "presente · já saiu": 3, "presente": 4}
     for s in setores.values():
         s["pessoas"].sort(key=lambda x: (ordem.get(x["situacao"], 9), x["nome_completo"] or ""))
         s["attendance"] = pct(s["presentes"], s["escalados"])
         # Quem está trabalhando no setor agora: operacionais presentes do setor,
         # mais quem veio de LS e de HE (quem saiu de LS já não é operacional aqui).
-        s["efetivo"] = s["presentes"] + s["ls_entrou"] + s["he"]
+        # Quem bateu a saída veio (attendance), mas não está mais no setor.
+        s["efetivo"] = s["presentes"] - s["saiu"] + s["ls_entrou"] + s["he"]
         linhas.append(s)
     linhas.sort(key=lambda s: (-s["escalados"], s["setor"]))
 

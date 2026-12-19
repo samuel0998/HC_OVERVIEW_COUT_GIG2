@@ -12,7 +12,7 @@ from flask import Flask
 from models import db
 from models.central_auth import Aplicacao, ChaveAplicacao, calcular_hash_segredo
 from datetime import datetime
-from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, auditar_presenca, classificar_fora_do_turno, tokens_nome
+from models.fclm_presenca import FCLMDerrubado, FCLMPresencaSnapshot, FCLMVerificacaoTurno, auditar_presenca, classificar_fora_do_turno, tokens_nome
 from models.hc_gig2 import HCGig2
 from routes.fclm_presenca import fclm_bp
 
@@ -249,7 +249,7 @@ class AuditoriaEndpointTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (Aplicacao, ChaveAplicacao, FCLMPresencaSnapshot, FCLMVerificacaoTurno, HCGig2):
+        for model in (Aplicacao, ChaveAplicacao, FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCGig2):
             model.__table__.create(bind=db.engines["GIG2"])
         app_fclm = Aplicacao(slug="fclm-presenca", nome="FCLM Presença")
         outra = Aplicacao(slug="outra-app", nome="Outra")

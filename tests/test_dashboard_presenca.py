@@ -8,7 +8,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from models import db
-from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, indicadores_presenca
+from models.fclm_presenca import FCLMDerrubado, FCLMPresencaSnapshot, FCLMVerificacaoTurno, indicadores_presenca
 from models.hc_gig2 import HCGig2
 from models.turno_config import HCTurnoConfig
 from routes.fclm_presenca import fclm_bp
@@ -85,15 +85,56 @@ class RotaPresencaTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, HCGig2, HCTurnoConfig):
+        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCGig2, HCTurnoConfig):
             model.__table__.create(bind=db.engines["GIG2"])
-        p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True))
+        p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True, can_edit=True, nome="Teste", login="teste"))
         p.start(); self.addCleanup(p.stop)
         self.client = app.test_client()
 
     def _colaborador(self, **kw):
         kw.setdefault("status", "OPERACIONAL")
         db.session.add(HCGig2(**kw)); db.session.commit()
+
+    def test_derrubar_pendurado_tira_de_he_e_vai_para_tratar(self):
+        from datetime import datetime as dt
+        self._colaborador(nome_completo="Noite Pendurada", login="np", cargo="Associado", area="OUTBOUND", turno="RED NIGHT")
+        db.session.add(FCLMVerificacaoTurno(fc="GIG2", turno="BLUE DAY", total=1, coletado_em=dt.utcnow(), resultados_json=json.dumps([
+            {"hc_id": 1, "login": "np", "presente": True, "setor": "Indireto / Suporte", "processo": "Time Off Task",
+             "ultimo_fim": "", "no_relogio": True, "mapeamento": True}])))
+        db.session.commit()
+        d = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertEqual([x["login"] for x in d["outro_turno"]], ["np"])
+        self.assertEqual(d["pendurados"], [])
+        r = self.client.post("/api/hc/tree/auditoria-fclm/derrubar", json={"turno": "BLUE DAY", "ids": [1]})
+        self.assertEqual(r.status_code, 200)
+        d = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertEqual((d["sem_producao"], d["he"], d["turno_anterior"]), ([], [], []))
+        self.assertEqual([x["login"] for x in d["pendurados"]], ["np"])
+        self.assertTrue(d["por_id"]["1"]["pendurado"])
+        self.assertEqual(d["pendurados"][0]["derrubado_por"], "Teste (teste)")
+        did = d["pendurados"][0]["derrubado_id"]
+        self.client.post(f"/api/hc/tree/auditoria-fclm/derrubados/{did}")
+        d = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertTrue(d["pendurados"][0]["tratado"])
+        self.client.delete(f"/api/hc/tree/auditoria-fclm/derrubados/{did}")
+        d = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertEqual(len(d["pendurados"]), 0)
+        self.assertFalse(d["por_id"]["1"].get("pendurado"))
+
+    def test_quem_bateu_a_saida_nao_esta_no_setor_agora(self):
+        from datetime import datetime as dt
+        self._colaborador(nome_completo="Fica", login="fica", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Foi", login="foi", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        base = {"presente": True, "setor": "Inbound", "processo": "Stow", "ultimo_fim": "12/19-10:00:00"}
+        db.session.add(FCLMVerificacaoTurno(fc="GIG2", turno="BLUE DAY", total=2, coletado_em=dt.utcnow(), resultados_json=json.dumps([
+            dict(base, hc_id=1, login="fica", no_relogio=True), dict(base, hc_id=2, login="foi", no_relogio=False)])))
+        db.session.commit()
+        d = self.client.get("/api/hc/dashboard/presenca?turno=BLUE DAY").get_json()
+        s = d["setores"][0]
+        self.assertEqual((s["presentes"], s["saiu"], s["efetivo"]), (2, 1, 1))
+        a = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
+        self.assertTrue(a["por_id"]["2"]["saiu"])
+        self.assertNotIn("saiu", a["por_id"]["1"])
 
     def test_com_retrato_calcula_attendance(self):
         self._colaborador(nome_completo="Joao Pedro da Silva", login="jps", cargo="Associado", area="INBOUND", turno="BLUE DAY")

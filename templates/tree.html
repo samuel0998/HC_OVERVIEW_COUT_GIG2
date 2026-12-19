@@ -118,7 +118,7 @@ function badgesStatus(item) {
 // ── Auditoria FCLM: mostra o que o FCLM vê; o status só muda pelos botões (com confirmação) ──
 let auditoriaLigada = false;
 let auditoria = null;          // payload de /api/hc/tree/auditoria-fclm
-let filtroAuditoria = '';      // '' | 'Faltas' | 'LS detectado' | 'Presentes'
+let filtroAuditoria = '';      // '' | 'Faltas' | 'LS detectado' | 'Presentes' (produzindo) | 'Saíram'
 function escFclm(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -154,7 +154,10 @@ function auditoriaCardHtml(item) {
     }
     const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
     const uph = (typeof a.uph === 'number' && a.uph > 0) ? ` · ${a.uph.toFixed(1)} UPH` : '';
-    let html = `<div class="fclm-linha">FCLM: ${escFclm(a.setor_fclm || '—')}${proc ? ' · ' + proc : ''}${uph}</div>`;
+    // Bateu a saída: veio, mas não está produzindo - não mostra o processo como atual.
+    let html = a.saiu
+        ? `<div class="fclm-linha fclm-saiu">Saiu: bateu a saída${a.hora_saida ? ' · última atividade ' + escFclm(a.hora_saida) : ''}${proc ? ' (' + proc + ')' : ''}</div>`
+        : `<div class="fclm-linha">FCLM: ${escFclm(a.setor_fclm || '—')}${proc ? ' · ' + proc : ''}${uph}</div>`;
     if (a.ls_detectado) {
         html += a.ls_registrado
             ? `<div class="fclm-linha fclm-ls">LS registrado para ${escFclm(a.area_origem)}, mas o FCLM mostra ${escFclm(a.area_fclm)}</div>`
@@ -168,7 +171,8 @@ function passaFiltroAuditoria(item) {
     if (!a) return false;
     if (filtroAuditoria === 'Faltas') return !a.presente && a.fonte === 'login';
     if (filtroAuditoria === 'LS detectado') return !!a.ls_detectado;
-    if (filtroAuditoria === 'Presentes') return !!a.presente;
+    if (filtroAuditoria === 'Presentes') return !!a.presente && !a.saiu && !a.pendurado;
+    if (filtroAuditoria === 'Saíram') return !!a.presente && !!a.saiu;
     return true;
 }
 // Uma lista da auditoria: título curto, explicação em cinza, e linhas com
@@ -204,6 +208,16 @@ const COPIAVEIS = {
             ['Área no HC', p => p.area], ['Motivo', p => p.motivo_turno], ['Última atividade', p => p.hora_atividade],
             ['Setor no FCLM', p => p.setor_fclm], ['Processo', p => [p.processo, p.funcao].filter(Boolean).join(' ♦ ')],
             ['Gestor (FCLM)', p => p.gestor],
+        ],
+    },
+    pendurados: {
+        titulo: () => `Pendurados no FCLM para tratar (outro turno, durante o ${auditoria.turno})`,
+        itens: () => (auditoria.pendurados || []).filter(p => !p.tratado),
+        colunas: [
+            ['Nome', p => p.nome_completo], ['Login', p => p.login], ['Turno no HC', p => p.turno],
+            ['Área no HC', p => p.area], ['Processo no FCLM', p => [p.processo, p.funcao].filter(Boolean).join(' ♦ ')],
+            ['Última atividade', p => p.hora_atividade], ['Gestor (FCLM)', p => p.gestor],
+            ['Derrubado por', p => p.derrubado_por],
         ],
     },
     semprod: {
@@ -266,7 +280,7 @@ function abrirListaAuditoria(chave) {
 }
 function renderizarSegmentoAuditoria() {
     const filtro = document.getElementById('fclmFiltro');
-    const opcoes = [['', 'Todos'], ['Faltas', 'Faltas'], ['LS detectado', 'LS'], ['Presentes', 'Presentes']];
+    const opcoes = [['', 'Todos'], ['Faltas', 'Faltas'], ['LS detectado', 'LS'], ['Presentes', 'Produzindo'], ['Saíram', 'Bateram a saída']];
     filtro.innerHTML = '<span class="tv-segmento-rotulo">Mostrar na árvore</span>' + opcoes.map(([v, txt]) =>
         `<button type="button" data-v="${v}" aria-pressed="${filtroAuditoria === v}" class="${filtroAuditoria === v ? 'ativo' : ''}">${txt}</button>`).join('');
     filtro.querySelectorAll('button').forEach(b => b.onclick = () => {
@@ -309,6 +323,7 @@ function renderizarPainelAuditoria() {
     const nLs = auditoria.ls_detectados.length;
     const nHe = (auditoria.he || []).length;
     const nSemHc = auditoria.fclm_sem_hc.length;
+    const nPend = (auditoria.pendurados || []).filter(p => !p.tratado).length;
     // Célula de indicador: com lista, vira botão que abre a lista; zero fica cinza.
     const kpi = (rotulo, valor, tom, lista, sub) => {
         const cls = 'tv-kpi' + (valor > 0 && tom ? ' tv-kpi-' + tom : '') + (valor === 0 ? ' tv-kpi-zero' : '');
@@ -330,6 +345,7 @@ function renderizarPainelAuditoria() {
             ${kpi('Faltas no turno', nFaltas, 'falta', 'faltas', nAConfirmar ? `+${nAConfirmar} a confirmar pelo login` : 'confirmadas pelo login')}
             ${kpi('LS detectado', nLs, 'alerta', 'ls', 'setor diferente do HC')}
             ${kpi('HE fora do turno', nHe, 'alerta', 'he', 'outro turno trabalhando')}
+            ${kpi('Pendurados', nPend, 'alerta', 'pendurados', 'derrubados · a tratar')}
             ${kpi('No FCLM sem HC', nSemHc, '', 'semhc', 'sem cadastro')}
         </div>
         <div class="tv-listas">
@@ -349,10 +365,14 @@ function renderizarPainelAuditoria() {
                 botoesAcaoAuditoria(p, 'he')), 'alerta')}
         ${listaAuditoriaHtml('semprod', 'Outro turno sem produção', 'Não conta como HE nem VTE: sem processo lançado (só Time on Task) ou nenhum bipe hoje', auditoria.sem_producao || [],
             p => linhaAuditoria(linkFicha(p),
-                `${escFclm(p.turno)}${sep}<strong>${escFclm(p.motivo_turno)}</strong>${p.hora_atividade ? sep + 'última atividade ' + escFclm(p.hora_atividade) : ''}${p.setor_fclm ? sep + 'FCLM: ' + escFclm(p.setor_fclm) : ''}`, ''), '')}
+                `${escFclm(p.turno)}${sep}<strong>${escFclm(p.motivo_turno)}</strong>${p.hora_atividade ? sep + 'última atividade ' + escFclm(p.hora_atividade) : ''}${p.setor_fclm ? sep + 'FCLM: ' + escFclm(p.setor_fclm) : ''}${proc(p) ? sep + proc(p) : ''}`, botaoDerrubar(p)), '')}
         ${listaAuditoriaHtml('proprio', 'No próprio turno pela escala', 'Terminando o turno anterior ou chegando', auditoria.turno_anterior || [],
-            p => linhaAuditoria(`<strong>${escFclm(p.nome_completo)}</strong>${p.login ? ' · ' + escFclm(p.login) : ''}`,
-                `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)})${sep}última atividade ${escFclm(p.hora_atividade)}`, ''), '')}
+            p => linhaAuditoria(linkFicha(p),
+                `${escFclm(p.turno)}${sep}${escFclm(p.motivo_turno)} (fim ${escFclm(p.fim_turno)})${sep}última atividade ${escFclm(p.hora_atividade)}${proc(p) ? sep + proc(p) : ''}`, botaoDerrubar(p)), '')}
+        ${listaAuditoriaHtml('pendurados', 'Pendurados para tratar', 'Outro turno pendurado no FCLM (ex.: Time Off Task) derrubado da auditoria: não conta como HE nem como produzindo', auditoria.pendurados || [],
+            p => linhaAuditoria(linkFicha(p),
+                `${escFclm(p.turno)}${sep}${escFclm(p.area)}${proc(p) ? sep + proc(p) : ''}${p.hora_atividade ? sep + 'última atividade ' + escFclm(p.hora_atividade) : ''}${sep}derrubado por ${escFclm(p.derrubado_por)} às ${escFclm(horaLocal(p.derrubado_em))}${p.tratado ? sep + '<span class="tv-ok">tratado por ' + escFclm(p.tratado_por) + '</span>' : ''}`,
+                botoesPendurado(p)), 'alerta', nPend > 0 && nPend <= 8)}
         ${listaAuditoriaHtml('semshift', 'Outro turno sem horário', 'ADM ou turno sem shift configurado', (auditoria.outro_turno || []).filter(p => !p.situacao_turno),
             p => linhaAuditoria(`<strong>${escFclm(p.nome_completo)}</strong>`,
                 `HC: ${escFclm(p.turno)}${sep}FCLM: ${escFclm(p.setor_fclm)} ${escFclm(p.processo)}`, ''), '')}
@@ -388,7 +408,7 @@ function botoesAcaoAuditoria(p, tipo) {
 }
 function pessoaAuditoria(id) {
     if (!auditoria || !auditoria.disponivel) return null;
-    const listas = [auditoria.faltas, auditoria.ls_detectados, auditoria.he, auditoria.turno_anterior, auditoria.outro_turno];
+    const listas = [auditoria.faltas, auditoria.ls_detectados, auditoria.he, auditoria.turno_anterior, auditoria.sem_producao, auditoria.pendurados, auditoria.outro_turno];
     for (const l of listas) { const p = (l || []).find(x => Number(x.id) === Number(id)); if (p) return p; }
     return null;
 }
@@ -465,7 +485,56 @@ async function aplicarAusenciaEmLote(chave, botao) {
     carregarTree();
     carregarAuditoria();
 }
+// ── Pendurados: derrubar da auditoria quem é de outro turno e ficou logado no FCLM ──
+const emTimeOff = (p) => /time off task/i.test([p.processo, p.funcao].join(' '));
+function horaLocal(iso) { return iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''; }
+function botaoDerrubar(p) {
+    if (!podeMover || !p || !p.id) return '';
+    return `<span class="fclm-acoes"><button class="btn btn-sm" title="Pendurado no FCLM: tira da auditoria e manda para Pendurados para tratar" onclick="derrubarPendurados([${Number(p.id)}], this)">Derrubar</button></span>`;
+}
+function botoesPendurado(p) {
+    if (!podeMover || !p.derrubado_id) return '';
+    return `<span class="fclm-acoes">${p.tratado ? '' : `<button class="btn btn-sm" onclick="tratarPendurado(${Number(p.derrubado_id)}, 'POST', this)">Tratado</button>`}`
+        + `<button class="btn btn-sm" onclick="tratarPendurado(${Number(p.derrubado_id)}, 'DELETE', this)">Desfazer</button></span>`;
+}
+function derrubaveisTimeOff(chave) {
+    const lista = chave === 'semprod' ? auditoria.sem_producao : auditoria.turno_anterior;
+    return (lista || []).filter(emTimeOff);
+}
+async function derrubarPendurados(ids, botao) {
+    if (!ids.length || !auditoria) return;
+    const pessoas = ids.map(id => pessoaAuditoria(id) || { id });
+    const nomes = pessoas.map(p => `• ${p.nome_completo || '#' + p.id}${p.processo ? ' (' + p.processo + ')' : ''}`);
+    const lista = nomes.length > 15 ? [...nomes.slice(0, 15), `… e mais ${nomes.length - 15}`] : nomes;
+    if (!confirm(`Derrubar ${ids.length} pessoa(s) pendurada(s) da auditoria de ${auditoria.turno}?\n\n${lista.join('\n')}\n\nSaem de HE / sem produção, não contam como produzindo e vão para "Pendurados para tratar". O status no HC não muda.`)) return;
+    const motivos = {};
+    pessoas.forEach(p => { motivos[String(p.id)] = { processo: [p.processo, p.funcao].filter(Boolean).join(' ♦ '), motivo: emTimeOff(p) ? 'pendurado em Time Off Task' : 'pendurado no FCLM' }; });
+    if (botao) botao.disabled = true;
+    try {
+        const res = await fetchTree('/api/hc/tree/auditoria-fclm/derrubar', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ turno: auditoria.turno, ids, motivos }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) alert(data.erro || 'Não deu para derrubar.');
+    } catch (e) { alert('Erro de comunicação.'); }
+    carregarAuditoria();
+}
+async function tratarPendurado(id, metodo, botao) {
+    if (metodo === 'DELETE' && !confirm('Desfazer a derrubada? A pessoa volta para a auditoria (HE / sem produção).')) return;
+    if (botao) botao.disabled = true;
+    try {
+        const res = await fetchTree(`/api/hc/tree/auditoria-fclm/derrubados/${id}`, { method: metodo });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) alert(data.erro || 'Não deu para salvar.');
+    } catch (e) { alert('Erro de comunicação.'); }
+    carregarAuditoria();
+}
 function acaoLoteHtml(chave) {
+    if ((chave === 'semprod' || chave === 'proprio') && podeMover) {
+        const n = derrubaveisTimeOff(chave).length;
+        return n ? `<button type="button" class="tv-copiar tv-lote" onclick="event.preventDefault(); event.stopPropagation(); derrubarPendurados(derrubaveisTimeOff('${chave}').map(p => Number(p.id)), this)">Derrubar todos em Time Off Task (${n})</button>` : '';
+    }
     if (chave === 'faltas' || chave === 'faltasnome') {
         const n = ausenciaAplicaveis(chave).length;
         return n ? `<button type="button" class="tv-copiar tv-lote" onclick="event.preventDefault(); event.stopPropagation(); aplicarAusenciaEmLote('${chave}', this)">Ausência em todos (${n})</button>` : '';
@@ -593,7 +662,7 @@ function abrirFicha(e, id) {
         titulo.textContent = `FCLM (retrato de ${new Date(auditoria.coletado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})`;
         const proc = [a.processo, a.funcao].filter(Boolean).map(escFclm).join(' ♦ ');
         fclm.innerHTML = a.presente ? kv([
-            ['Presença', '<span class="ficha-ok">presente</span>' + (a.fonte === 'login' ? ' · confirmado pelo login' : a.fonte === 'ao vivo' ? ` · confirmado ao vivo às ${escFclm((presentesAoVivo()[String(id)] || {}).quando || '')}` : ' · casado pelo nome')],
+            ['Presença', (a.saiu ? `<span class="ficha-warn">veio e já bateu a saída${a.hora_saida ? ' (última atividade ' + escFclm(a.hora_saida) + ')' : ''}</span> · não está produzindo` : '<span class="ficha-ok">presente</span>') + (a.fonte === 'login' ? ' · confirmado pelo login' : a.fonte === 'ao vivo' ? ` · confirmado ao vivo às ${escFclm((presentesAoVivo()[String(id)] || {}).quando || '')}` : ' · casado pelo nome')],
             ['Setor', escFclm(a.setor_fclm)],
             ['Processo ♦ função', proc],
             ['Rate', (typeof a.uph === 'number' && a.uph > 0) ? `<strong>${a.uph.toFixed(1)} UPH</strong>` : ''],
@@ -602,7 +671,8 @@ function abrirFicha(e, id) {
             ['Gestor (FCLM)', escFclm(a.gestor)],
             ['ID FCLM', escFclm(a.fclm_id)],
             ['LS', a.ls_detectado ? `<span class="ficha-warn">é de ${escFclm(a.area_origem)}, está em ${escFclm(a.area_fclm)}</span>` : ''],
-            ['Fora do turno', a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: ${escFclm(a.motivo_turno)} · última atividade ${escFclm(a.hora_atividade)}</span>`
+            ['Fora do turno', a.situacao_turno === 'pendurado' ? `<span class="ficha-warn">Derrubado: pendurado no FCLM${a.tratado ? ' · tratado' : ' · a tratar'}</span> (${escFclm(a.motivo_original || '')})`
+                : a.situacao_turno === 'he' ? `<span class="ficha-warn">HE: ${escFclm(a.motivo_turno)} · última atividade ${escFclm(a.hora_atividade)}</span>`
                 : a.situacao_turno === 'sem_producao' ? `Fora do turno, mas não é HE: ${escFclm(a.motivo_turno)}`
                 : a.situacao_turno === 'turno_anterior' ? `${escFclm(a.motivo_turno)} (fim ${escFclm(a.fim_turno)})` : ''],
             ['Aplicar', acoesFicha(item, a)],
@@ -762,6 +832,7 @@ function cardHtml(item, area) {
         ? '<span class="tree-card-tag fclm-tag-falta">Falta FCLM</span>'
         : '<span class="tree-card-tag" title="O nome não casou no retrato; confirme pelo login">Falta? (só nome)</span>');
     if (auditoriaItem && auditoriaItem.ls_detectado) extras.push('<span class="tree-card-tag fclm-tag-ls">LS FCLM</span>');
+    if (auditoriaItem && auditoriaItem.presente && auditoriaItem.saiu) extras.push('<span class="tree-card-tag fclm-tag-saiu" title="Bateu a saída no FCLM">Saiu</span>');
     if (auditoriaItem && auditoriaItem.he) extras.push(`<span class="tree-card-tag fclm-tag-ls" title="Fim do turno ${escFclm(auditoriaItem.fim_turno)}">HE FCLM</span>`);
     const retornarBtn = ((item.status === 'LS' || item.status_extra === 'LS') && podeMover)
         ? `<button type="button" class="link-btn" onclick="treeRetornarLS(event, ${item.id})">Retornar agora</button>`
@@ -1257,5 +1328,7 @@ button.tv-kpi:hover { background: #f6f9fc; }
 .onoff-barra { position: relative; height: 18px; background: #f1f3f6; border-radius: 3px; overflow: hidden; }
 .onoff-barra span { position: absolute; top: 0; bottom: 0; }
 .onoff-eixo { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; margin-top: 2px; }
+.fclm-saiu { color: #b45309; }
+.fclm-tag-saiu { background: #fff4e5; color: #92400e; border-color: #f5c98b; }
 </style>
 {% endblock %}
