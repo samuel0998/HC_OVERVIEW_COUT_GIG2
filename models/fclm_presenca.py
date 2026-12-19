@@ -490,6 +490,14 @@ def auditar_presenca(colaboradores, pessoas_fclm, turno, verificacao=None,
             else:
                 ls_detectados.append({**_resumo_hc(c), **overlay})
         por_id[c.id] = overlay
+        if no_turno and c.id in derrubados:
+            # Do próprio turno, pendurado (ex.: Time Off Task sem bipe): derrubado
+            # no Tree para tratar depois. Veio (presença conta), mas não produz.
+            overlay.update(derrubados[c.id])
+            overlay["pendurado"] = True
+            overlay["situacao_turno"] = "pendurado"
+            overlay["motivo_turno"] = derrubados[c.id].get("motivo_derrubada") or "derrubado no Tree"
+            pendurados.append({**_resumo_hc(c), **overlay})
         if not no_turno:
             # Última atividade: fim do último segmento (verificação) ou a coleta.
             referencia = momento_verificacao if fonte == "login" else momento_retrato

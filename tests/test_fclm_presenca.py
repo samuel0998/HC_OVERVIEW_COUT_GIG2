@@ -118,6 +118,19 @@ class AuditoriaRegraTest(unittest.TestCase):
         self.assertEqual([x["login"] for x in r["turno_anterior"]], ["pedrowpa"])
         self.assertFalse(r["por_id"][1]["he"])
 
+    def test_derrubado_do_proprio_turno_vai_para_pendurados(self):
+        """Caso cabralym (19/12/2026): RED DAY, em Time Off Task desde 06:57 sem
+        bipe. Derrubado pela ficha: continua presente, mas fica como pendurado."""
+        hc = [_hc(1, "Miguel Cabral", "INBOUND", turno="RED DAY", login="cabralym")]
+        verif = [{"hc_id": 1, "login": "cabralym", "presente": True, "setor": "Indireto / Suporte",
+                  "processo": "Time Off Task", "ultimo_fim": "", "no_relogio": True}]
+        r = auditar_presenca(hc, [], "RED DAY", verificacao=verif,
+                             derrubados={1: {"derrubado_id": 7, "motivo_derrubada": "pendurado em Time Off Task", "tratado": False}})
+        self.assertEqual([x["login"] for x in r["pendurados"]], ["cabralym"])
+        self.assertTrue(r["por_id"][1]["pendurado"])
+        self.assertTrue(r["por_id"][1]["presente"])
+        self.assertEqual(r["faltas"], [])
+
     def test_sobrenome_cortado_pelo_fclm_casa(self):
         hc = [_hc(1, "Jessica Fernanda Duarte dos Santos", "INBOUND", turno="RED DAY", login="wfernaje"),
               _hc(2, "Jessica Fernanda Duarte Sampaio", "OUTBOUND", turno="RED DAY", login="jsampaio")]

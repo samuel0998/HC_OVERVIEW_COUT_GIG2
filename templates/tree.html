@@ -502,13 +502,15 @@ function derrubaveisTimeOff(chave) {
     return (lista || []).filter(emTimeOff);
 }
 async function derrubarPendurados(ids, botao) {
-    if (!ids.length || !auditoria) return;
-    const pessoas = ids.map(id => pessoaAuditoria(id) || { id });
+    if (!ids.length) return;
+    if (!auditoria || !auditoria.disponivel) { alert('Ligue a Auditoria FCLM para derrubar.'); return; }
+    const pessoas = ids.map(id => pessoaAuditoria(id)
+        || Object.assign({ id }, acharItem(id) || {}, (auditoria.por_id || {})[String(id)] || {}));
     const nomes = pessoas.map(p => `• ${p.nome_completo || '#' + p.id}${p.processo ? ' (' + p.processo + ')' : ''}`);
     const lista = nomes.length > 15 ? [...nomes.slice(0, 15), `… e mais ${nomes.length - 15}`] : nomes;
-    if (!confirm(`Derrubar ${ids.length} pessoa(s) pendurada(s) da auditoria de ${auditoria.turno}?\n\n${lista.join('\n')}\n\nSaem de HE / sem produção, não contam como produzindo e vão para "Pendurados para tratar". O status no HC não muda.`)) return;
+    if (!confirm(`Derrubar ${ids.length} pessoa(s) pendurada(s) do Tree (${auditoria.turno})?\n\n${lista.join('\n')}\n\nSaem da árvore e da auditoria (HE / sem produção), não contam como produzindo e vão para "Pendurados para tratar". O status no HC não muda. "Desfazer" traz de volta.`)) return;
     const motivos = {};
-    pessoas.forEach(p => { motivos[String(p.id)] = { processo: [p.processo, p.funcao].filter(Boolean).join(' ♦ '), motivo: emTimeOff(p) ? 'pendurado em Time Off Task' : 'pendurado no FCLM' }; });
+    pessoas.forEach(p => { motivos[String(p.id)] = { processo: [p.processo, p.funcao].filter(Boolean).join(' ♦ '), motivo: emTimeOff(p) ? 'pendurado em Time Off Task' : 'pendurado no FCLM (derrubado pela ficha)' }; });
     if (botao) botao.disabled = true;
     try {
         const res = await fetchTree('/api/hc/tree/auditoria-fclm/derrubar', {
@@ -518,6 +520,8 @@ async function derrubarPendurados(ids, botao) {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) alert(data.erro || 'Não deu para derrubar.');
     } catch (e) { alert('Erro de comunicação.'); }
+    if (fichaItem && ids.includes(Number(fichaItem.id))) fecharFicha();
+    carregarTree();
     carregarAuditoria();
 }
 async function tratarPendurado(id, metodo, botao) {
@@ -528,6 +532,7 @@ async function tratarPendurado(id, metodo, botao) {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) alert(data.erro || 'Não deu para salvar.');
     } catch (e) { alert('Erro de comunicação.'); }
+    if (metodo === 'DELETE') { if (fichaItem) fecharFicha(); carregarTree(); }
     carregarAuditoria();
 }
 function acaoLoteHtml(chave) {
@@ -687,9 +692,20 @@ function acoesFicha(item, a) {
     if (!a) return '';
     const base = Object.assign({}, item, a, { id: item.id, status: item.status });
     if (!a.presente) return botoesAcaoAuditoria(base, 'falta');
-    if (a.situacao_turno === 'he') return botoesAcaoAuditoria(base, 'he');
-    if (a.ls_detectado) return botoesAcaoAuditoria(base, 'ls');
-    return '';
+    let botoes = '';
+    if (a.situacao_turno === 'he') botoes = botoesAcaoAuditoria(base, 'he');
+    else if (a.ls_detectado) botoes = botoesAcaoAuditoria(base, 'ls');
+    return botoes + botaoDerrubarFicha(base, a);
+}
+// Ficha: analisou e está pendurado (ex.: Time Off Task sem bipe)? Derruba do
+// Tree para tratar depois - vai para "Pendurados para tratar".
+function botaoDerrubarFicha(base, a) {
+    if (!podeMover) return '';
+    if (a.pendurado) {
+        return `<span class="fclm-acoes"><span class="ficha-warn">Derrubado do Tree${a.tratado ? ' · tratado' : ''}</span>`
+            + `<button class="btn btn-sm" onclick="tratarPendurado(${Number(a.derrubado_id)}, 'DELETE', this)">Desfazer</button></span>`;
+    }
+    return `<span class="fclm-acoes"><button class="btn btn-sm btn-derrubar" title="Tira do Tree e manda para Pendurados para tratar. O status no HC não muda." onclick="derrubarPendurados([${Number(base.id)}], this)">Derrubar do Tree</button></span>`;
 }
 function fecharFicha() {
     document.getElementById('fichaModal').classList.add('hidden');
@@ -1330,5 +1346,6 @@ button.tv-kpi:hover { background: #f6f9fc; }
 .onoff-eixo { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; margin-top: 2px; }
 .fclm-saiu { color: #b45309; }
 .fclm-tag-saiu { background: #fff4e5; color: #92400e; border-color: #f5c98b; }
+.btn-derrubar { border-color: #f5c98b; color: #92400e; }
 </style>
 {% endblock %}

@@ -1575,6 +1575,17 @@ def tree_page():
     return render_template("tree.html", turnos=TURNOS)
 
 
+def _ids_derrubados_no_turno(turno):
+    try:
+        from models.fclm_presenca import FCLMDerrubado
+        limite = datetime.utcnow() - timedelta(hours=14)
+        return {d.hc_id for d in FCLMDerrubado.query.filter_by(fc=get_current_fc(), turno=turno)
+                .filter(FCLMDerrubado.derrubado_em >= limite).all()}
+    except Exception:  # base sem a tabela (ou sem o bind GIG2): ninguém derrubado
+        db.session.rollback()
+        return set()
+
+
 @hc_bp.route("/api/hc/tree")
 @login_required
 def tree_data():
@@ -1606,6 +1617,10 @@ def tree_data():
         c for c in colaboradores
         if _cargo_eh(c.cargo, *CARGOS_DASHBOARD) and _area_operacional(c.area)
     ]
+    # Derrubados na auditoria (pendurados no FCLM, ex.: Time Off Task): saem da
+    # árvore até alguém desfazer - ficam em "Pendurados para tratar".
+    derrubados = _ids_derrubados_no_turno(turno)
+    colaboradores = [c for c in colaboradores if c.id not in derrubados]
     areas = {area: [] for area in AREAS if area in AREAS_OPERACIONAIS}
     for colaborador in colaboradores:
         areas[(colaborador.area or "").strip().upper()].append(colaborador.to_dict())
@@ -1618,6 +1633,7 @@ def tree_data():
         "areas": areas_com_gente,
         "total": len(colaboradores),
         "pode_mover": bool(current_user.can_edit),
+        "derrubados": len(derrubados),
     })
 
 

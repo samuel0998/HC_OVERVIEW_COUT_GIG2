@@ -110,6 +110,17 @@ class TreeDadosTest(TreeTestBase):
             resposta = self.client.get("/api/hc/tree?turno=lixo-invalido").get_json()
         self.assertEqual(resposta["turno"], "BLUE DAY")
 
+    def test_derrubado_na_auditoria_sai_da_arvore(self):
+        from unittest.mock import patch
+        self._colaborador(nome_completo="Fica", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        sai = self._colaborador(nome_completo="Pendurado", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        sai_id = sai.id if sai is not None else 2
+        with patch("routes.hc._ids_derrubados_no_turno", return_value={sai_id}), self._como():
+            resposta = self.client.get("/api/hc/tree?turno=BLUE DAY").get_json()
+        nomes = {i["nome_completo"] for itens in resposta["areas"].values() for i in itens}
+        self.assertEqual(nomes, {"Fica"})
+        self.assertEqual(resposta["derrubados"], 1)
+
     def test_so_setores_operacionais_e_cargos_aa_pit(self):
         """Pedido do usuário (18/12/2026): Tree só da operação."""
         self._colaborador(nome_completo="Perdido", cargo="Associado", area=None, turno="BLUE DAY")
