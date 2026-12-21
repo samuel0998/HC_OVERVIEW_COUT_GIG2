@@ -778,13 +778,14 @@ function renderFichaVivo(res) {
           <div class="ficha-onoff">
             <div><span class="onoff-dot on"></span>Time ON <strong>${fmtMin(t.on_min)}</strong></div>
             <div><span class="onoff-dot off"></span>Time OFF <strong>${fmtMin(t.off_min)}</strong></div>
+            ${t.suporte_min ? `<div><span class="onoff-dot sup"></span>Suporte <strong>${fmtMin(t.suporte_min)}</strong></div>` : ''}
             <div>Produtivo <strong>${String(t.pct_on).replace('.', ',')}%</strong></div>
           </div>
-          <div class="onoff-barra" role="img" aria-label="Linha do tempo de ${t.inicio} a ${t.fim}: roxo produtivo, azul parado">
-            ${t.linha.map(x => `<span class="onoff-${x.tipo}" style="left:${x.x}%;width:${Math.max(x.w, 0.4)}%" title="${x.tipo === 'on' ? 'Produtivo' : 'Parado'} ${x.de}–${x.ate}"></span>`).join('')}
+          <div class="onoff-barra" role="img" aria-label="Linha do tempo de ${t.inicio} a ${t.fim}: roxo produtivo, azul parado, cinza suporte">
+            ${t.linha.map(x => `<span class="onoff-${x.tipo}" style="left:${x.x}%;width:${Math.max(x.w, 0.4)}%" title="${x.tipo === 'on' ? 'Produtivo' : x.tipo === 'sup' ? 'Suporte' : 'Parado'} ${x.de}–${x.ate}"></span>`).join('')}
           </div>
           <div class="onoff-eixo"><span>${t.inicio}</span><span>${t.fim}</span></div>
-          <p class="ficha-muted" style="margin:4px 0 6px;">Em processo direto: mais de ${t.limite_min} min sem bipe conta como Time OFF.</p>`;
+          <p class="ficha-muted" style="margin:4px 0 6px;">Time OFF = parado no ciclo produtivo (mais de ${t.limite_min} min sem bipe, ou trecho que o FCLM marca como indireto dentro do processo). Suporte (Water Spider, Pack Support, Problem Solve, Admin…) não conta como parado.</p>`;
         if (t.paradas.length) {
             h += '<div class="ficha-tab"><table><tr><th>Parado</th><th>Tempo</th><th>Processo</th><th>Motivo</th></tr>'
                 + t.paradas.map(p => `<tr><td>${escFclm(p.inicio)} → ${escFclm(p.fim)}</td><td><strong>${p.min} min</strong></td><td>${escFclm(p.processo)}</td><td>${escFclm(p.fonte)}</td></tr>`).join('')
@@ -1347,5 +1348,6 @@ button.tv-kpi:hover { background: #f6f9fc; }
 .fclm-saiu { color: #b45309; }
 .fclm-tag-saiu { background: #fff4e5; color: #92400e; border-color: #f5c98b; }
 .btn-derrubar { border-color: #f5c98b; color: #92400e; }
+.onoff-dot.sup, .onoff-sup { background: #b8c0ca; }
 </style>
 {% endblock %}

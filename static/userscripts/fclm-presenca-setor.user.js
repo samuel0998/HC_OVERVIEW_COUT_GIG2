@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.7
+// @version      1.6.8
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -66,9 +66,13 @@
       if (!/function-seg|clock-seg/.test(cls)) return;
       const tds = Array.from(tr.querySelectorAll('td'));
       if (tds.length < 4) return;
-      const title = tds[0].textContent.replace(/\s+/g, ' ').trim();
+      let title = tds[0].textContent.replace(/\s+/g, ' ').trim();
+      // Sessão de job (linha recuada "I Pack Water Spider", do "Toggle Job
+      // Sessions"): repete o tempo da função de cima - não é processo nem parada.
+      const job = /job/i.test(cls) || /^[I|│¦]\s+\S/.test(title);
+      if (job) title = title.replace(/^[I|│¦]\s+/, '');
       const [proc, fn] = title.split('♦').map((x) => (x || '').trim());
-      segs.push({ type: /clock-seg/.test(cls) ? 'clock' : 'function', cls, proc, fn: fn || '', start: tds[1].textContent.trim(), end: tds[2].textContent.trim(), dur: tds[3].textContent.trim(), direct: /\bdirect\b/.test(cls) });
+      segs.push({ type: /clock-seg/.test(cls) ? 'clock' : job ? 'job' : 'function', cls, proc, fn: fn || '', start: tds[1].textContent.trim(), end: tds[2].textContent.trim(), dur: tds[3].textContent.trim(), direct: /\bdirect\b/.test(cls) });
     });
     const tot = (doc.querySelector('.totSummary th:last-child') || {}).textContent || '';
     // Foto: o FCLM não tem endereço fixo documentado; usa a 1ª imagem da página que pareça foto/crachá.
@@ -96,35 +100,51 @@
     return d;
   }
   const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  // Ciclo produtivo = função direta que gera bipe (Pick, Pack Singles, Stow...).
+  // Suporte (Water Spider, Pack Support, Problem Solve, Admin...) é tempo de
+  // apoio: não entra nem no ON nem no OFF (pedido do usuário, 21/12/2026).
+  const SUPORTE = /support|suporte|spider|water|problem\s*solv|admin|training|treinamento|learning|ambassador|\blead\b|\bpa\b|\b5s\b|indirect|clerk|coach/i;
   function tempoOnOff(fsegs, evs, now) {
-    const procDireto = new Set(fsegs.filter((s) => s.direct).map((s) => s.proc));
     const limite = LIMITE_PARADO_MIN * 60000;
-    let on = 0, off = 0;
+    const segs = fsegs.map((s) => {
+      const a = segTime(s.start, now); const b = s.end ? segTime(s.end, now) : now;
+      return Object.assign({}, s, { a, b, suporte: SUPORTE.test(`${s.proc} ${s.fn}`) });
+    }).filter((s) => s.a && s.b && s.b > s.a);
+    // Processos do ciclo produtivo: os que têm função direta que não é suporte.
+    const procCiclo = new Set(segs.filter((s) => s.direct && !s.suporte).map((s) => s.proc));
+    let on = 0, off = 0, sup = 0;
     const trechos = [], paradas = [];
     const marcar = (a, b, tipo, proc, fonte) => {
       if (b <= a) return;
-      if (tipo === 'on') on += b - a; else { off += b - a; paradas.push({ inicio: hhmm(a), fim: hhmm(b), min: Math.round((b - a) / 60000), processo: proc, fonte }); }
+      if (tipo === 'on') on += b - a;
+      else if (tipo === 'sup') sup += b - a;
+      else { off += b - a; paradas.push({ inicio: hhmm(a), fim: hhmm(b), min: Math.round((b - a) / 60000), processo: proc, fonte }); }
       const ult = trechos[trechos.length - 1];
       if (ult && ult.tipo === tipo && ult.b.getTime() === a.getTime()) ult.b = b; else trechos.push({ a, b, tipo });
     };
-    fsegs.forEach((s) => {
-      if (!procDireto.has(s.proc)) return;
-      const a = segTime(s.start, now); const b = s.end ? segTime(s.end, now) : now;
-      if (!a || !b || b <= a) return;
-      if (!s.direct) { marcar(a, b, 'off', s.proc, 'FCLM: indireto no processo'); return; }
-      let cur = a;
-      evs.filter((e) => e._t > a && e._t <= b).map((e) => e._t).concat([b]).forEach((t) => {
-        marcar(cur, t, (t - cur) > limite ? 'off' : 'on', s.proc, `sem bipe > ${LIMITE_PARADO_MIN} min`);
+    segs.forEach((s) => {
+      if (s.suporte) {
+        // Suporte só aparece na barra (cinza) se for direto ou de um processo do ciclo.
+        if (s.direct || procCiclo.has(s.proc)) marcar(s.a, s.b, 'sup', s.proc, '');
+        return;
+      }
+      if (!procCiclo.has(s.proc)) return;
+      // Trecho que o FCLM marca como indireto dentro do ciclo: só é parada acima do limite.
+      if (!s.direct) { marcar(s.a, s.b, (s.b - s.a) > limite ? 'off' : 'on', `${s.proc}${s.fn ? ' ♦ ' + s.fn : ''}`, 'parado no ciclo produtivo (FCLM: indireto)'); return; }
+      let cur = s.a;
+      evs.filter((e) => e._t > s.a && e._t <= s.b).map((e) => e._t).concat([s.b]).forEach((t) => {
+        marcar(cur, t, (t - cur) > limite ? 'off' : 'on', `${s.proc}${s.fn ? ' ♦ ' + s.fn : ''}`, `sem bipe > ${LIMITE_PARADO_MIN} min`);
         cur = t;
       });
     });
     if (!trechos.length) return null;
-    const ini = trechos[0].a, fim = trechos[trechos.length - 1].b, total = Math.max(fim - ini, 1);
+    trechos.sort((x, y) => x.a - y.a);
+    const ini = trechos[0].a, fim = trechos.reduce((m, t) => (t.b > m ? t.b : m), trechos[0].b), total = Math.max(fim - ini, 1);
     // Paradas seguidas do mesmo processo viram uma só na lista.
     const lista = [];
     paradas.forEach((p) => { const u = lista[lista.length - 1]; if (u && u.fim === p.inicio && u.processo === p.processo) { u.fim = p.fim; u.min += p.min; } else lista.push(Object.assign({}, p)); });
     return {
-      on_min: Math.round(on / 60000), off_min: Math.round(off / 60000),
+      on_min: Math.round(on / 60000), off_min: Math.round(off / 60000), suporte_min: Math.round(sup / 60000),
       pct_on: on + off ? Math.round((on / (on + off)) * 1000) / 10 : 0,
       limite_min: LIMITE_PARADO_MIN, inicio: hhmm(ini), fim: hhmm(fim),
       paradas: lista.slice(-15).reverse(),
