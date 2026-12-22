@@ -673,6 +673,10 @@ def _aplicar_regra_hc_atual(registros, hoje=None, commit=True):
 
 
 def _reset_chamada_por_virada_de_turno():
+    # Antes de qualquer reset (Ausência volta para OPERACIONAL etc.): grava o
+    # attendance do turno que acabou de fechar (controle de HC diário / DBR).
+    from routes.fclm_presenca import gravar_attendance_turnos_encerrados
+    gravar_attendance_turnos_encerrados()
     configs_criadas = ensure_default_turno_config()
     agora = datetime.now(ZoneInfo("America/Sao_Paulo"))
     configs = HCTurnoConfig.query.all()

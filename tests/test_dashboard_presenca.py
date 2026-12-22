@@ -8,6 +8,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from models import db
+from models.attendance_diario import HCAttendanceTurno
 from models.fclm_presenca import FCLMDerrubado, FCLMPresencaSnapshot, FCLMVerificacaoTurno, indicadores_presenca
 from models.hc_gig2 import HCGig2
 from models.turno_config import HCTurnoConfig
@@ -85,7 +86,7 @@ class RotaPresencaTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCGig2, HCTurnoConfig):
+        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCGig2, HCTurnoConfig):
             model.__table__.create(bind=db.engines["GIG2"])
         p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True, can_edit=True, nome="Teste", login="teste"))
         p.start(); self.addCleanup(p.stop)
@@ -135,6 +136,47 @@ class RotaPresencaTest(unittest.TestCase):
         a = self.client.get("/api/hc/tree/auditoria-fclm?turno=BLUE DAY").get_json()
         self.assertTrue(a["por_id"]["2"]["saiu"])
         self.assertNotIn("saiu", a["por_id"]["1"])
+
+    def test_janela_do_turno_encerrado_respeita_escala(self):
+        from datetime import datetime as dt
+        from routes.fclm_presenca import janela_turno
+        h = {"RED DAY": (7, 0), "BLUE NIGHT": (19, 0)}
+        # 19/12/2026 é dia RED (ciclo RRBBRRRBBB a partir de 03/12).
+        ini, fim = janela_turno("RED DAY", h, dt(2026, 12, 19, 19, 30))
+        self.assertEqual((ini, fim), (dt(2026, 12, 19, 7, 0), dt(2026, 12, 19, 19, 0)))
+        self.assertIsNone(janela_turno("BLUE NIGHT", h, dt(2026, 12, 20, 7, 30)))  # 19/12 RED: BLUE NIGHT folgou
+        self.assertIsNone(janela_turno("RED DAY", {}, dt(2026, 12, 19, 19, 30)))
+
+    def test_grava_attendance_total_e_por_setor_uma_vez(self):
+        from datetime import datetime as dt, timedelta as td
+        from routes.fclm_presenca import gravar_attendance_turno, gravar_attendance_turnos_encerrados, _ATTENDANCE_FEITO
+        self._colaborador(nome_completo="A1", login="a1", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="A2", login="a2", cargo="PIT", area="INBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="A3", login="a3", cargo="Associado", area="OUTBOUND", turno="BLUE DAY")
+        self._colaborador(nome_completo="Ls", login="ls", cargo="Associado", area="OUTBOUND", turno="BLUE DAY",
+                          status="LS", ls_area_origem="INBOUND")
+        self._colaborador(nome_completo="He", login="he", cargo="Associado", area="OUTBOUND", turno="BLUE DAY", status="VTE")
+        base = {"presente": True, "setor": "Inbound", "processo": "Stow", "ultimo_fim": "", "no_relogio": True}
+        db.session.add(FCLMVerificacaoTurno(fc="GIG2", turno="BLUE DAY", total=3, coletado_em=dt.utcnow(), resultados_json=json.dumps([
+            dict(base, hc_id=1, login="a1"), dict(base, hc_id=2, login="a2"),
+            {"hc_id": 3, "login": "a3", "presente": False}])))
+        db.session.commit()
+        ini = dt(2026, 12, 21, 7, 0)
+        n = gravar_attendance_turno("GIG2", "BLUE DAY", ini, ini + td(hours=12))
+        self.assertEqual(n, 3)  # TOTAL + INBOUND + OUTBOUND
+        rows = {r.setor: r for r in HCAttendanceTurno.query.all()}
+        t = rows["TOTAL"]
+        self.assertEqual((t.escalados, t.presentes, t.faltas, t.attendance), (3, 2, 1, 66.7))
+        self.assertEqual((t.ls_entrou, t.he, t.sinergia), (1, 1, 2))
+        self.assertEqual((rows["OUTBOUND"].ls_entrou, rows["OUTBOUND"].he, rows["OUTBOUND"].sinergia), (1, 1, 2))
+        self.assertEqual(rows["INBOUND"].ls_saiu, 1)
+        self.assertEqual(rows["INBOUND"].attendance, 100.0)
+        # Regravar substitui (não duplica)
+        gravar_attendance_turno("GIG2", "BLUE DAY", ini, ini + td(hours=12), origem="manual")
+        self.assertEqual(HCAttendanceTurno.query.count(), 3)
+        d = self.client.get("/api/hc/attendance-diario?de=2026-12-21&turno=BLUE DAY").get_json()
+        self.assertEqual(d["total"], 3)
+        self.assertEqual({l["setor"] for l in d["linhas"]}, {"TOTAL", "INBOUND", "OUTBOUND"})
 
     def test_com_retrato_calcula_attendance(self):
         self._colaborador(nome_completo="Joao Pedro da Silva", login="jps", cargo="Associado", area="INBOUND", turno="BLUE DAY")

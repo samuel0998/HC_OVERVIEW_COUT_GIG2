@@ -20,10 +20,14 @@ from models.fclm_presenca import (
     FCLMDerrubado,
     FCLMPresencaSnapshot,
     FCLMVerificacaoTurno,
+    DURACAO_TURNO_H,
     auditar_presenca,
+    escala_do_dia,
     indicadores_presenca,
+    inicio_turno,
     turno_mais_presente,
 )
+from models.attendance_diario import HCAttendanceTurno
 from models.hc_gig2 import HCGig2
 from models.turno_config import HCTurnoConfig
 
@@ -490,6 +494,176 @@ def _turno_padrao_dashboard(fc):
     return TURNOS_OPERACIONAIS[0]
 
 
+def _indicadores_do_turno(fc, turno):
+    """(indicadores_presenca, retrato, verificação) do turno - a mesma conta do
+    Dashboard. (None, None, None) sem dados do FCLM."""
+    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
+    snap = (
+        FCLMPresencaSnapshot.query.filter_by(fc=fc)
+        .filter(FCLMPresencaSnapshot.coletado_em >= limite)
+        .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
+        .first()
+    )
+    verif = _ultima_verificacao(fc, turno)
+    if snap is None and verif is None:
+        return None, None, None
+    colaboradores = HCGig2.query.filter(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)).all()
+    auditoria = auditar_presenca(
+        colaboradores, snap.pessoas() if snap else [], turno,
+        verificacao=verif.resultados() if verif else None,
+        horarios=_horarios_turnos(),
+        momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
+        momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
+        derrubados=_derrubados_ativos(fc, turno),
+    )
+    return indicadores_presenca(colaboradores, auditoria, turno), snap, verif
+
+
+# ── Controle de HC diário: attendance gravado no fechamento do turno ──────
+
+def janela_turno(turno, horarios, agora, encerrado=True):
+    """(início, fim) em hora de SP do turno. encerrado=True: o último que já
+    terminou; False: o que está correndo (ou acabou de começar). None se o
+    turno não tem horário ou se, pela escala BLUE/RED, não trabalhou nesse dia."""
+    ini = inicio_turno(turno, (horarios or {}).get(turno))
+    if ini is None:
+        return None
+    inicio = agora.replace(hour=ini[0], minute=ini[1], second=0, microsecond=0)
+    duracao = timedelta(hours=DURACAO_TURNO_H)
+    if encerrado:
+        while inicio + duracao > agora:
+            inicio -= timedelta(days=1)
+    elif inicio > agora:
+        inicio -= timedelta(days=1)
+    cor = turno.split()[0] if turno.split() else ""
+    if escala_do_dia(inicio) != cor:
+        return None
+    return inicio, inicio + duracao
+
+
+def gravar_attendance_turno(fc, turno, inicio, fim, origem="automatico", por=None):
+    """Grava (ou regrava) o attendance do turno: linha TOTAL + uma por setor.
+    Devolve quantas linhas gravou (0 = sem dados do FCLM)."""
+    ind, snap, verif = _indicadores_do_turno(fc, turno)
+    if ind is None:
+        return 0
+    fonte = ", ".join(x for x in (
+        f"verificação {_utc_para_sp(verif.coletado_em):%d/%m %H:%M}" if verif else "",
+        f"retrato {_utc_para_sp(snap.coletado_em):%d/%m %H:%M}" if snap else "",
+    ) if x)
+    HCAttendanceTurno.query.filter_by(fc=fc, data_turno=inicio.date(), turno=turno).delete()
+    comum = dict(fc=fc, data_turno=inicio.date(), turno=turno, inicio_turno=inicio, fim_turno=fim,
+                 origem=origem, fonte_fclm=fonte[:120], gravado_por=(por or "sistema")[:100])
+    t = ind["turno_total"]
+    setores = ind["setores"]
+    soma = lambda k: sum(s.get(k, 0) for s in setores)
+    linhas = [HCAttendanceTurno(
+        setor="TOTAL", escalados=t["escalados"], presentes=t["presentes"], faltas=t["faltas"],
+        ausencias=soma("ausencias"), a_confirmar=t["a_confirmar"], attendance=t["attendance"],
+        attendance_confirmado=t["attendance_confirmado"],
+        aa_presentes=ind["presentes"]["AA"], pit_presentes=ind["presentes"]["PIT"],
+        ls_entrou=soma("ls_entrou"), ls_saiu=soma("ls_saiu"), he=soma("he"),
+        sinergia=soma("ls_entrou") + soma("he"), vto=t["vto"], efetivo=soma("efetivo"), **comum)]
+    for s in setores:
+        e = s["escalados"]
+        linhas.append(HCAttendanceTurno(
+            setor=(s["setor"] or "Sem setor")[:50], escalados=e, presentes=s["presentes"], faltas=s["faltas"],
+            ausencias=s["ausencias"], a_confirmar=s["a_confirmar"], attendance=s["attendance"],
+            attendance_confirmado=round((e - s["faltas"]) * 100.0 / e, 1) if e else None,
+            aa_presentes=s["aa_presentes"], pit_presentes=s["pit_presentes"],
+            ls_entrou=s["ls_entrou"], ls_saiu=s["ls_saiu"], he=s["he"], sinergia=s["ls_entrou"] + s["he"],
+            vto=s["vto"], efetivo=s["efetivo"], **comum))
+    db.session.add_all(linhas)
+    db.session.commit()
+    return len(linhas)
+
+
+_ATTENDANCE_FEITO = {}  # (fc, turno, data) -> momento da última tentativa (evita consultar a cada request)
+
+
+def gravar_attendance_turnos_encerrados(agora=None):
+    """Chamado na checagem de virada de turno (a cada página): grava o turno que
+    acabou de fechar, uma vez só, até 12 h depois do fim. Nunca derruba a página."""
+    try:
+        fc = get_current_fc()
+        agora = agora or _utc_para_sp(datetime.utcnow())
+        horarios = _horarios_turnos()
+        for turno in TURNOS_OPERACIONAIS:
+            janela = janela_turno(turno, horarios, agora)
+            if janela is None:
+                continue
+            inicio, fim = janela
+            if agora - fim > timedelta(hours=DURACAO_TURNO_H):
+                continue
+            chave = (fc, turno, inicio.date())
+            ultima = _ATTENDANCE_FEITO.get(chave)
+            if ultima is True or (ultima and agora - ultima < timedelta(minutes=10)):
+                continue
+            ja = HCAttendanceTurno.query.filter_by(fc=fc, data_turno=inicio.date(), turno=turno, setor="TOTAL").first()
+            if ja is not None:
+                _ATTENDANCE_FEITO[chave] = True
+                continue
+            n = gravar_attendance_turno(fc, turno, inicio, fim)
+            _ATTENDANCE_FEITO[chave] = True if n else agora
+            if n:
+                print(f"[ATTENDANCE:{fc}] {turno} {inicio:%d/%m} gravado ({n} linhas).")
+    except Exception as e:  # tabela ainda não criada, banco fora etc.
+        db.session.rollback()
+        print(f"[ATTENDANCE] não gravou: {e}")
+
+
+def _pode_ver_attendance():
+    return bool(getattr(current_user, "can_dashboard", False) or getattr(current_user, "can_lc_tree", False))
+
+
+@fclm_bp.route("/api/hc/attendance-diario", methods=["GET"])
+@login_required
+def listar_attendance_diario():
+    """Controle de HC diário (para DBR/ferramentas). Filtros: de, ate
+    (AAAA-MM-DD, dia do turno), turno, setor, fc (padrão: FC atual; 'todas')."""
+    if not _pode_ver_attendance():
+        return jsonify({"erro": "Acesso negado."}), 403
+    q = HCAttendanceTurno.query
+    fc = (request.args.get("fc") or get_current_fc()).strip().upper()
+    if fc != "TODAS":
+        q = q.filter_by(fc=fc)
+    for campo, op in (("de", ">="), ("ate", "<=")):
+        valor = (request.args.get(campo) or "").strip()
+        if valor:
+            try:
+                d = datetime.strptime(valor, "%Y-%m-%d").date()
+            except ValueError:
+                return jsonify({"erro": f"Data inválida em '{campo}' (use AAAA-MM-DD)."}), 400
+            q = q.filter(HCAttendanceTurno.data_turno >= d if op == ">=" else HCAttendanceTurno.data_turno <= d)
+    if request.args.get("turno"):
+        q = q.filter_by(turno=request.args["turno"].strip().upper())
+    if request.args.get("setor"):
+        q = q.filter_by(setor=request.args["setor"].strip().upper())
+    linhas = q.order_by(HCAttendanceTurno.data_turno.desc(), HCAttendanceTurno.turno, HCAttendanceTurno.setor).limit(5000).all()
+    return jsonify({"total": len(linhas), "linhas": [l.to_dict() for l in linhas]})
+
+
+@fclm_bp.route("/api/hc/attendance-diario/gravar", methods=["POST"])
+@login_required
+def gravar_attendance_manual():
+    """Grava agora o attendance do turno em andamento (ou regrava um já gravado)."""
+    if not (_pode_ver_attendance() and getattr(current_user, "can_edit", False)):
+        return jsonify({"erro": "Acesso negado."}), 403
+    data = request.get_json(silent=True) or {}
+    turno = (data.get("turno") or "").strip().upper()
+    if turno not in TURNOS_OPERACIONAIS:
+        return jsonify({"erro": "Turno inválido."}), 400
+    fc = get_current_fc()
+    agora = _utc_para_sp(datetime.utcnow())
+    janela = janela_turno(turno, _horarios_turnos(), agora, encerrado=False)
+    if janela is None:
+        return jsonify({"erro": f"{turno} não tem horário configurado ou não trabalha hoje pela escala."}), 409
+    n = gravar_attendance_turno(fc, turno, *janela, origem="manual", por=_quem_sou())
+    if not n:
+        return jsonify({"erro": "Sem dados do FCLM para esse turno (rode o retrato / Verificar turno)."}), 409
+    return jsonify({"mensagem": f"Attendance de {turno} ({janela[0]:%d/%m}) gravado: {n} linha(s).", "linhas": n})
+
+
 @fclm_bp.route("/api/hc/dashboard/presenca", methods=["GET"])
 @login_required
 def dashboard_presenca():
@@ -503,28 +677,10 @@ def dashboard_presenca():
     if turno not in TURNOS_OPERACIONAIS:
         turno = _turno_padrao_dashboard(fc)
 
-    limite = datetime.utcnow() - timedelta(hours=VERIFICACAO_VALIDA_HORAS)
-    snap = (
-        FCLMPresencaSnapshot.query.filter_by(fc=fc)
-        .filter(FCLMPresencaSnapshot.coletado_em >= limite)
-        .order_by(FCLMPresencaSnapshot.coletado_em.desc(), FCLMPresencaSnapshot.id.desc())
-        .first()
-    )
-    verif = _ultima_verificacao(fc, turno)
     base = {"fc": fc, "turno": turno, "turnos": TURNOS_OPERACIONAIS}
-    if snap is None and verif is None:
+    ind, snap, verif = _indicadores_do_turno(fc, turno)
+    if ind is None:
         return jsonify({**base, "disponivel": False})
-
-    colaboradores = HCGig2.query.filter(~HCGig2.status.in_(STATUS_FORA_DA_AUDITORIA)).all()
-    auditoria = auditar_presenca(
-        colaboradores, snap.pessoas() if snap else [], turno,
-        verificacao=verif.resultados() if verif else None,
-        horarios=_horarios_turnos(),
-        momento_retrato=_utc_para_sp(snap.coletado_em) if snap else None,
-        momento_verificacao=_utc_para_sp(verif.coletado_em) if verif else None,
-        derrubados=_derrubados_ativos(fc, turno),
-    )
-    ind = indicadores_presenca(colaboradores, auditoria, turno)
     return jsonify({
         **base, **ind,
         "disponivel": True,
