@@ -295,3 +295,58 @@ class FiltroLSDoQuadroTest(TreeTestBase):
         self.assertEqual((s["OUTBOUND"]["operacional"], s["OUTBOUND"]["ls"], s["OUTBOUND"]["vte"],
                           s["OUTBOUND"]["ls_saiu"], s["OUTBOUND"]["total"]), (3, 2, 1, 1, 6))
         self.assertEqual((s["INBOUND"]["ls"], s["INBOUND"]["ls_saiu"]), (1, 2))
+
+
+class AttendanceDiarioPorChaveTest(unittest.TestCase):
+    """Ferramentas externas (Assumptions/DBR) leem o attendance com a chave de aplicação, sem login."""
+
+    def setUp(self):
+        from models.central_auth import AcessoAplicacao, Aplicacao, AuditoriaCentral, ChaveAplicacao
+        from models.operadores import Operadores
+        app = Flask(__name__)
+        app.config.update(
+            TESTING=True, SECRET_KEY="t", DEFAULT_FC="GIG2",
+            SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
+            SQLALCHEMY_BINDS={"GIG2": "sqlite:///:memory:"},
+        )
+        db.init_app(app)
+        app.register_blueprint(fclm_bp)
+        self.ctx = app.app_context(); self.ctx.push()
+        self.addCleanup(self.ctx.pop)
+        self.addCleanup(db.session.remove)
+        for model in (Operadores, Aplicacao, ChaveAplicacao, AcessoAplicacao, AuditoriaCentral, HCAttendanceTurno):
+            model.__table__.create(bind=db.engines["GIG2"])
+        self.aplicacao = Aplicacao(slug="assumptions", nome="Assumptions", ativa=True)
+        db.session.add(self.aplicacao); db.session.commit()
+        chave, self.segredo = ChaveAplicacao.gerar(self.aplicacao.id, "teste", "admin1")
+        db.session.add(chave)
+        from datetime import date
+        for fc in ("GIG2", "CNF2"):
+            db.session.add(HCAttendanceTurno(fc=fc, data_turno=date(2026, 12, 20), turno="RED DAY", setor="TOTAL",
+                                             escalados=100, presentes=85))
+        db.session.commit()
+        p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=False))
+        p.start(); self.addCleanup(p.stop)
+        self.client = app.test_client()
+
+    def _get(self, url, segredo=None):
+        headers = {"Authorization": f"Bearer {segredo}"} if segredo else {}
+        return self.client.get(url, headers=headers)
+
+    def test_chave_valida_le_o_fc_pedido(self):
+        r = self._get("/api/hc/attendance-diario?fc=CNF2&de=2026-12-15&ate=2026-12-22", self.segredo)
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["total"], 1)
+        self.assertEqual((d["linhas"][0]["fc"], d["linhas"][0]["presentes"]), ("CNF2", 85))
+
+    def test_sem_login_e_sem_chave_recusa(self):
+        self.assertEqual(self._get("/api/hc/attendance-diario?fc=CNF2").status_code, 401)
+
+    def test_chave_invalida_ou_app_inativa_recusa(self):
+        self.assertEqual(self._get("/api/hc/attendance-diario?fc=CNF2", "errada").status_code, 401)
+        self.aplicacao.ativa = False; db.session.commit()
+        self.assertEqual(self._get("/api/hc/attendance-diario?fc=CNF2", self.segredo).status_code, 401)
+
+    def test_chave_exige_fc(self):
+        self.assertEqual(self._get("/api/hc/attendance-diario", self.segredo).status_code, 400)

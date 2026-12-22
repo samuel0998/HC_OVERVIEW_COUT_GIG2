@@ -616,12 +616,33 @@ def _pode_ver_attendance():
     return bool(getattr(current_user, "can_dashboard", False) or getattr(current_user, "can_lc_tree", False))
 
 
+def _aplicacao_por_chave():
+    """Aplicação ativa autenticada pela chave (Authorization: Bearer), ou None.
+    Ferramentas de outro servidor (Assumptions, DBR) leem o attendance assim,
+    sem sessão de login - a mesma chave do /api/central/autorizar."""
+    if not request.headers.get("Authorization", "").startswith("Bearer "):
+        return None
+    from routes.central import _resolver_chave_aplicacao
+
+    _, aplicacao = _resolver_chave_aplicacao()
+    return aplicacao if aplicacao is not None and aplicacao.ativa else None
+
+
 @fclm_bp.route("/api/hc/attendance-diario", methods=["GET"])
-@login_required
 def listar_attendance_diario():
     """Controle de HC diário (para DBR/ferramentas). Filtros: de, ate
-    (AAAA-MM-DD, dia do turno), turno, setor, fc (padrão: FC atual; 'todas')."""
-    if not _pode_ver_attendance():
+    (AAAA-MM-DD, dia do turno), turno, setor, fc (padrão: FC atual; 'todas').
+    Aceita a sessão de login ou a chave de aplicação (Bearer); com a chave,
+    o parâmetro fc é obrigatório."""
+    por_chave = request.headers.get("Authorization", "").startswith("Bearer ")
+    if por_chave:
+        if _aplicacao_por_chave() is None:
+            return jsonify({"erro": "Credencial da aplicação ausente, inválida, revogada ou expirada."}), 401
+        if not (request.args.get("fc") or "").strip():
+            return jsonify({"erro": "Informe fc (ex.: GIG2, CNF2 ou TODAS)."}), 400
+    elif not current_user.is_authenticated:
+        return jsonify({"erro": "Login necessário."}), 401
+    elif not _pode_ver_attendance():
         return jsonify({"erro": "Acesso negado."}), 403
     q = HCAttendanceTurno.query
     fc = (request.args.get("fc") or get_current_fc()).strip().upper()
