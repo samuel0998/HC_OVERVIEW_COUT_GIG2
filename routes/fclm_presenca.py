@@ -6,6 +6,7 @@ GET  /api/hc/tree/auditoria-fclm   Tree lê o último retrato da FC atual cruzad
 Só auditoria: nenhuma rota daqui altera status, presença ou setor do HC.
 """
 import json
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -636,7 +637,7 @@ def _marco_parcial(inicio, agora):
     return inicio + n * PARCIAL_A_CADA if n >= 1 else None
 
 
-def gravar_attendance_pendente(agora=None):
+def gravar_attendance_pendente(agora=None, so_final=False, pausa=0):
     """Grava o attendance que estiver devendo, sem nunca derrubar a página:
     - turno em andamento: parcial a cada 4 h (regrava as linhas do dia, origem 'parcial');
     - turno que fechou (até 12 h depois): a gravação final, origem 'automatico'.
@@ -651,7 +652,7 @@ def gravar_attendance_pendente(agora=None):
             janela = janela_turno(turno, horarios, agora)  # o último que fechou
             if janela is not None and agora - janela[1] <= timedelta(hours=DURACAO_TURNO_H):
                 pendencias.append((janela, "final"))
-            janela = janela_turno(turno, horarios, agora, encerrado=False)  # o que está correndo
+            janela = None if so_final else janela_turno(turno, horarios, agora, encerrado=False)  # o que está correndo
             if janela is not None and janela[1] > agora:
                 marco = _marco_parcial(janela[0], agora)
                 if marco is not None:
@@ -670,6 +671,8 @@ def gravar_attendance_pendente(agora=None):
                 origem = ORIGEM_FINAL if marco == "final" else "parcial"
                 n = gravar_attendance_turno(fc, turno, inicio, fim, origem=origem)
                 _ATTENDANCE_FEITO[chave] = True if n else agora
+                if pausa:
+                    time.sleep(pausa)  # timer: devolve a CPU às requisições entre um cálculo e outro
                 if n:
                     feitos += 1
                     print(f"[ATTENDANCE:{fc}] {turno} {inicio:%d/%m} gravado ({origem}, {n} linhas).")
@@ -701,9 +704,10 @@ def _rodar_attendance_todos_fcs(app):
             with app.test_request_context("/_timer/attendance"):
                 session["fc"] = fc
                 try:
-                    gravar_attendance_pendente()
+                    gravar_attendance_pendente(pausa=2)
                 finally:
                     db.session.remove()
+            time.sleep(2)
     finally:
         if conn is not None:
             try:
@@ -725,7 +729,7 @@ def iniciar_timer_attendance(app):
         return None
 
     def laco():
-        time.sleep(60)  # deixa o boot terminar
+        time.sleep(300)  # longe do boot/deploy: primeiro as requisições (login do Maestro) se estabilizam
         while True:
             try:
                 _rodar_attendance_todos_fcs(app)
