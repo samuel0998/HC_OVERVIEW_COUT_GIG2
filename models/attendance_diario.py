@@ -51,3 +51,36 @@ class HCAttendanceTurno(db.Model):
         for k in ("inicio_turno", "fim_turno", "gravado_em"):
             d[k] = d[k].strftime("%Y-%m-%d %H:%M:%S") if d[k] else None
         return d
+
+
+class HCAttendancePessoa(db.Model):
+    """Quem era cada pessoa no turno: uma linha por colaborador por fc + dia + turno.
+    Gravada junto com HCAttendanceTurno (mesma origem e momento)."""
+    __bind_key__ = "GIG2"
+    __tablename__ = "hc_attendance_pessoa"
+    __table_args__ = (
+        db.Index("ix_hc_attendance_pessoa_turno", "fc", "data_turno", "turno"),
+        {"extend_existing": True},
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    fc = db.Column(db.String(20), nullable=False, index=True)
+    data_turno = db.Column(db.Date, nullable=False, index=True)
+    turno = db.Column(db.String(30), nullable=False)
+    hc_id = db.Column(db.Integer, nullable=True)
+    login = db.Column(db.String(50), nullable=True, index=True)
+    nome = db.Column(db.String(150), nullable=True)
+    cargo = db.Column(db.String(10), nullable=True)                    # AA | PIT
+    setor = db.Column(db.String(50), nullable=True)                    # setor onde conta (destino no LS/HE)
+    situacao = db.Column(db.String(30), nullable=False)                # presente | presente · já saiu | falta pelo login | Ausência aplicada | a confirmar | HE | LS
+    presente = db.Column(db.Boolean, nullable=False, default=False)    # esteve no FC no turno
+    setor_origem = db.Column(db.String(50), nullable=True)             # LS/HE: de onde veio
+    turno_origem = db.Column(db.String(30), nullable=True)             # HE: turno de origem
+    origem = db.Column(db.String(20), nullable=False, default="automatico")
+    gravado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    def to_dict(self):
+        d = {c.name: getattr(self, c.name) for c in self.__table__.columns}
+        d["data_turno"] = d["data_turno"].isoformat() if d["data_turno"] else None
+        d["gravado_em"] = d["gravado_em"].strftime("%Y-%m-%d %H:%M:%S") if d["gravado_em"] else None
+        return d

@@ -665,7 +665,7 @@ def indicadores_presenca(colaboradores, auditoria, turno):
             situacao = "a confirmar"
             s["a_confirmar"] += 1
             a_confirmar_lista.append({**resumo, "motivo": "só pelo nome"})
-        s["pessoas"].append({"nome_completo": c.nome_completo, "login": c.login or "",
+        s["pessoas"].append({"id": c.id, "nome_completo": c.nome_completo, "login": c.login or "",
                              "cargo": cargo, "situacao": situacao})
 
     def pct(p, e):

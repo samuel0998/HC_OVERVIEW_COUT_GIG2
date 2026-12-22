@@ -415,7 +415,7 @@ def _migrate_operadores_table():
     db.metadatas["GIG2"].create_all(bind=db.engines["GIG2"])
     from sqlalchemy import inspect as sa_inspect
     tabelas_gig2 = set(sa_inspect(db.engines["GIG2"]).get_table_names())
-    for tabela in ("fclm_presenca_snapshots", "fclm_verificacoes_turno", "fclm_derrubados", "hc_attendance_turno"):
+    for tabela in ("fclm_presenca_snapshots", "fclm_verificacoes_turno", "fclm_derrubados", "hc_attendance_turno", "hc_attendance_pessoa"):
         print(f"[MIGRATION:GIG2] Tabela {tabela} (auditoria FCLM no Tree): {'ok' if tabela in tabelas_gig2 else 'NAO CRIADA'}.")
     with _migracao(db.engines["GIG2"]) as conn:
         conn.execute(db.text("ALTER TABLE operadores ADD COLUMN IF NOT EXISTS permission_hcview BOOLEAN DEFAULT FALSE"))
@@ -548,7 +548,7 @@ def create_app():
             LPParticipante, LPRampupPlano, LPTicketAcompanhamento,
         )
         from models.fclm_presenca import FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado  # noqa: F401
-        from models.attendance_diario import HCAttendanceTurno  # noqa: F401
+        from models.attendance_diario import HCAttendancePessoa, HCAttendanceTurno  # noqa: F401
 
         _bootstrap_databases(app)
 

@@ -30,7 +30,7 @@ from models.fclm_presenca import (
     inicio_turno,
     turno_mais_presente,
 )
-from models.attendance_diario import HCAttendanceTurno
+from models.attendance_diario import HCAttendancePessoa, HCAttendanceTurno
 from models.hc_gig2 import HCGig2
 from models.turno_config import HCTurnoConfig
 
@@ -586,8 +586,43 @@ def salvar_indicadores_attendance(fc, turno, inicio, fim, ind, origem, fonte, po
             ls_entrou=s["ls_entrou"], ls_saiu=s["ls_saiu"], he=s["he"], sinergia=s["ls_entrou"] + s["he"],
             vto=s["vto"], efetivo=s["efetivo"], **comum))
     db.session.add_all(linhas)
+    _salvar_pessoas(fc, turno, inicio.date(), ind, origem)
     db.session.commit()
     return len(linhas)
+
+
+def _salvar_pessoas(fc, turno, dia, ind, origem):
+    """Uma linha por pessoa do turno: escalados (presente/falta/a confirmar),
+    quem veio de HE e quem estava em LS. Substitui a gravação anterior do turno."""
+    HCAttendancePessoa.query.filter_by(fc=fc, data_turno=dia, turno=turno).delete()
+    comum = dict(fc=fc, data_turno=dia, turno=turno, origem=origem)
+    vistos = set()
+    pessoas = []
+
+    def add(hc_id, **campos):
+        chave = hc_id if hc_id is not None else (campos.get("login"), campos.get("situacao"))
+        if chave in vistos:
+            return
+        vistos.add(chave)
+        campos["nome"] = (campos.get("nome") or "")[:150]
+        pessoas.append(HCAttendancePessoa(hc_id=hc_id, **campos, **comum))
+
+    for s in ind.get("setores") or []:
+        for p in s.get("pessoas") or []:
+            add(p.get("id"), login=p.get("login") or "", nome=p.get("nome_completo"), cargo=p.get("cargo"),
+                setor=(s["setor"] or "")[:50], situacao=p["situacao"][:30], presente=p["situacao"].startswith("presente"))
+    for h in (ind.get("he") or {}).get("lista") or []:
+        if h.get("agendado"):
+            continue
+        add(h.get("id"), login=h.get("login") or "", nome=h.get("nome_completo"), cargo=h.get("cargo_grupo"),
+            setor=(h.get("area") or "")[:50], situacao="HE", presente=bool(h.get("visto", True)),
+            setor_origem=(h.get("area_origem") or "")[:50], turno_origem=(h.get("turno_origem") or "")[:30])
+    for l in (ind.get("ls") or {}).get("lista") or []:
+        add(l.get("id"), login=l.get("login") or "", nome=l.get("nome_completo"), cargo=l.get("cargo_grupo"),
+            setor=(l.get("area") or "")[:50], situacao="LS", presente=bool(l.get("visto")),
+            setor_origem=(l.get("area_origem") or "")[:50])
+    db.session.add_all(pessoas)
+    return len(pessoas)
 
 
 _ATTENDANCE_FEITO = {}  # (fc, turno, data, marco) -> True (gravado) ou momento da última tentativa sem dados
@@ -831,6 +866,7 @@ def calcular_attendance_retroativo(roster, turno, tot, verificacao):
                 and (c.cargo or "").strip().upper() in CARGOS_AUDITADOS
                 and horas.get(c.id, (0, 0))[0] >= HE_RETRO_MIN_HORAS):
             lista.append(_ComoEra(c, status="VTE", turno=turno, vte_area_origem=c.area, vte_turno_origem=c.turno))
+            overlay[c.id] = {"presente": True}  # trabalhou na janela
         else:
             lista.append(c)
     ind = indicadores_presenca(lista, {"por_id": overlay, "faltas": faltas}, turno)
@@ -966,6 +1002,42 @@ def listar_attendance_diario():
     if request.args.get("setor"):
         q = q.filter_by(setor=request.args["setor"].strip().upper())
     linhas = q.order_by(HCAttendanceTurno.data_turno.desc(), HCAttendanceTurno.turno, HCAttendanceTurno.setor).limit(5000).all()
+    return jsonify({"total": len(linhas), "linhas": [l.to_dict() for l in linhas]})
+
+
+@fclm_bp.route("/api/hc/attendance-diario/pessoas", methods=["GET"])
+def listar_attendance_pessoas():
+    """Quem estava em cada turno (uma linha por pessoa). Filtros: de, ate, turno,
+    setor, situacao, login, fc. Mesma autenticação do /api/hc/attendance-diario."""
+    if request.headers.get("Authorization", "").startswith("Bearer "):
+        if _aplicacao_por_chave() is None:
+            return jsonify({"erro": "Credencial da aplicação ausente, inválida, revogada ou expirada."}), 401
+        if not (request.args.get("fc") or "").strip():
+            return jsonify({"erro": "Informe fc (ex.: GIG2, CNF2 ou TODAS)."}), 400
+    elif not current_user.is_authenticated:
+        return jsonify({"erro": "Login necessário."}), 401
+    elif not _pode_ver_attendance():
+        return jsonify({"erro": "Acesso negado."}), 403
+    q = HCAttendancePessoa.query
+    fc = (request.args.get("fc") or get_current_fc()).strip().upper()
+    if fc != "TODAS":
+        q = q.filter_by(fc=fc)
+    for campo in ("de", "ate"):
+        valor = (request.args.get(campo) or "").strip()
+        if valor:
+            d = _ler_data(valor)
+            if d is None:
+                return jsonify({"erro": f"Data inválida em '{campo}' (use AAAA-MM-DD)."}), 400
+            q = q.filter(HCAttendancePessoa.data_turno >= d if campo == "de" else HCAttendancePessoa.data_turno <= d)
+    for campo in ("turno", "setor"):
+        if request.args.get(campo):
+            q = q.filter_by(**{campo: request.args[campo].strip().upper()})
+    if request.args.get("situacao"):
+        q = q.filter_by(situacao=request.args["situacao"].strip())
+    if request.args.get("login"):
+        q = q.filter_by(login=request.args["login"].strip().lower())
+    linhas = q.order_by(HCAttendancePessoa.data_turno.desc(), HCAttendancePessoa.turno,
+                        HCAttendancePessoa.setor, HCAttendancePessoa.nome).limit(20000).all()
     return jsonify({"total": len(linhas), "linhas": [l.to_dict() for l in linhas]})
 
 

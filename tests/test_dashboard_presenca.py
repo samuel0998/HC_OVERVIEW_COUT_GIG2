@@ -8,7 +8,7 @@ from unittest.mock import patch
 from flask import Flask
 
 from models import db
-from models.attendance_diario import HCAttendanceTurno
+from models.attendance_diario import HCAttendancePessoa, HCAttendanceTurno
 from models.fclm_presenca import FCLMDerrubado, FCLMPresencaSnapshot, FCLMVerificacaoTurno, indicadores_presenca
 from models.hc_gig2 import HCGig2
 from models.turno_config import HCTurnoConfig
@@ -86,7 +86,7 @@ class RotaPresencaTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCGig2, HCTurnoConfig):
+        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCAttendancePessoa, HCGig2, HCTurnoConfig):
             model.__table__.create(bind=db.engines["GIG2"])
         p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True, can_edit=True, nome="Teste", login="teste"))
         p.start(); self.addCleanup(p.stop)
@@ -174,6 +174,7 @@ class RotaPresencaTest(unittest.TestCase):
         # Regravar substitui (não duplica)
         gravar_attendance_turno("GIG2", "BLUE DAY", ini, ini + td(hours=12), origem="manual")
         self.assertEqual(HCAttendanceTurno.query.count(), 3)
+        self.assertEqual(HCAttendancePessoa.query.count(), 5)  # 3 escalados + LS + HE
         d = self.client.get("/api/hc/attendance-diario?de=2026-12-21&turno=BLUE DAY").get_json()
         self.assertEqual(d["total"], 3)
         self.assertEqual({l["setor"] for l in d["linhas"]}, {"TOTAL", "INBOUND", "OUTBOUND"})
@@ -346,7 +347,7 @@ class AttendanceDiarioPorChaveTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (Operadores, Aplicacao, ChaveAplicacao, AcessoAplicacao, AuditoriaCentral, HCAttendanceTurno):
+        for model in (Operadores, Aplicacao, ChaveAplicacao, AcessoAplicacao, AuditoriaCentral, HCAttendanceTurno, HCAttendancePessoa):
             model.__table__.create(bind=db.engines["GIG2"])
         self.aplicacao = Aplicacao(slug="assumptions", nome="Assumptions", ativa=True)
         db.session.add(self.aplicacao); db.session.commit()
@@ -400,7 +401,7 @@ class AttendanceRetroativoTest(unittest.TestCase):
         self.ctx = app.app_context(); self.ctx.push()
         self.addCleanup(self.ctx.pop)
         self.addCleanup(db.session.remove)
-        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCGig2, HCTurnoConfig):
+        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCAttendancePessoa, HCGig2, HCTurnoConfig):
             model.__table__.create(bind=db.engines["GIG2"])
         p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True, can_edit=True, nome="Teste", login="teste"))
         p.start(); self.addCleanup(p.stop)
@@ -453,6 +454,13 @@ class AttendanceRetroativoTest(unittest.TestCase):
         self.assertEqual(t.attendance, 75.0)
         out = HCAttendanceTurno.query.filter_by(setor="OUTBOUND").one()
         self.assertEqual((out.escalados, out.presentes, out.he, out.sinergia), (2, 2, 1, 1))
+        sit = {p.login: (p.situacao, p.presente, p.setor) for p in HCAttendancePessoa.query.all()}
+        self.assertEqual(sit, {
+            "jp": ("presente", True, "INBOUND"), "mf": ("falta pelo login", False, "INBOUND"),
+            "pp": ("presente", True, "OUTBOUND"), "as": ("presente", True, "OUTBOUND"),
+            "rr": ("HE", True, "OUTBOUND")})
+        d = self.client.get("/api/hc/attendance-diario/pessoas?de=2026-12-15&situacao=falta pelo login").get_json()
+        self.assertEqual([l["login"] for l in d["linhas"]], ["mf"])
         # Gravação do fechamento não é sobrescrita pelo retroativo (só com forcar).
         t.origem = "automatico"; db.session.commit()
         d = self.client.post(url, json={**corpo, "verificacao": verif, "gravar": True}).get_json()
