@@ -382,3 +382,79 @@ class AttendanceDiarioPorChaveTest(unittest.TestCase):
 
     def test_chave_exige_fc(self):
         self.assertEqual(self._get("/api/hc/attendance-diario", self.segredo).status_code, 400)
+
+
+class AttendanceRetroativoTest(unittest.TestCase):
+    """Turnos passados: mesmas regras (sem batida e sem processo = falta), HC como era na data."""
+
+    def setUp(self):
+        app = Flask(__name__)
+        app.config.update(
+            TESTING=True, LOGIN_DISABLED=True, SECRET_KEY="t", DEFAULT_FC="GIG2",
+            SQLALCHEMY_DATABASE_URI="sqlite:///:memory:",
+            SQLALCHEMY_BINDS={"GIG2": "sqlite:///:memory:"},
+            FC_DATABASES={"GIG2": {"label": "GIG2"}},
+        )
+        db.init_app(app)
+        app.register_blueprint(fclm_bp)
+        self.ctx = app.app_context(); self.ctx.push()
+        self.addCleanup(self.ctx.pop)
+        self.addCleanup(db.session.remove)
+        for model in (FCLMPresencaSnapshot, FCLMVerificacaoTurno, FCLMDerrubado, HCAttendanceTurno, HCGig2, HCTurnoConfig):
+            model.__table__.create(bind=db.engines["GIG2"])
+        p = patch("routes.fclm_presenca.current_user", SimpleNamespace(is_authenticated=True, can_dashboard=True, can_lc_tree=True, can_edit=True, nome="Teste", login="teste"))
+        p.start(); self.addCleanup(p.stop)
+        self.client = app.test_client()
+        from datetime import datetime as dt
+        db.session.add(HCTurnoConfig(turno="BLUE DAY", hora_reset="07:00"))
+        antigo = dt(2026, 11, 1)
+        pessoas = [
+            dict(nome_completo="Joao Presente", login="jp", cargo="Associado", area="INBOUND", turno="BLUE DAY"),
+            dict(nome_completo="Maria Faltou", login="mf", cargo="Associado", area="INBOUND", turno="BLUE DAY"),
+            dict(nome_completo="Pedro Pit", login="pp", cargo="PIT", area="OUTBOUND", turno="BLUE DAY",
+                 status="LS", ls_area_origem="OUTBOUND", ls_turno_origem="BLUE DAY"),  # LS hoje: no passado era operacional
+            dict(nome_completo="Ana Saiu", login="as", cargo="Associado", area="OUTBOUND", turno="BLUE DAY",
+                 status="Desligado", data_desligamento=dt(2026, 12, 20).date()),  # ainda ativa em 15/12
+            dict(nome_completo="Novo Contratado", login="nc", cargo="Associado", area="INBOUND", turno="BLUE DAY",
+                 created_at=dt(2026, 12, 18)),  # entrou depois de 15/12
+            dict(nome_completo="Rita Red", login="rr", cargo="Associado", area="OUTBOUND", turno="RED NIGHT"),
+        ]
+        for kw in pessoas:
+            kw.setdefault("status", "OPERACIONAL"); kw.setdefault("created_at", antigo)
+            db.session.add(HCGig2(**kw))
+        db.session.commit()
+        self.ids = {c.login: c.id for c in HCGig2.query.all()}
+
+    def test_lista_do_dia_e_folga_pela_escala(self):
+        # 15/12/2026 é dia BLUE (ciclo RRBBRRRBBB a partir de 03/12).
+        d = self.client.get("/api/fclm/attendance-retroativo/lista?fc=GIG2&turno=BLUE DAY&data=2026-12-15").get_json()
+        self.assertFalse(d["folga"])
+        self.assertEqual((d["inicio"], d["fim"]), ("2026-12-15T07:00", "2026-12-15T19:00"))
+        self.assertEqual({c["login"] for c in d["colaboradores"]}, {"jp", "mf", "pp", "as"})
+        d = self.client.get("/api/fclm/attendance-retroativo/lista?fc=GIG2&turno=BLUE DAY&data=2026-12-13").get_json()
+        self.assertTrue(d["folga"])  # 13/12 é RED
+
+    def test_calcula_falta_pelo_login_he_e_grava(self):
+        url = "/api/fclm/attendance-retroativo"
+        tot = [
+            {"fclm_id": "11", "nome": "PRESENTE,JOAO", "login": "", "horas_tot": 9, "horas_total": 11},
+            {"fclm_id": "33", "nome": "Ana Saiu", "login": "as", "horas_tot": 8, "horas_total": 10},
+            {"fclm_id": "44", "nome": "Rita Red", "login": "rr", "horas_tot": 6, "horas_total": 7},  # RED NIGHT em dia BLUE = HE
+        ]
+        corpo = {"fc": "GIG2", "turno": "BLUE DAY", "data": "2026-12-15", "tot": tot}
+        pend = self.client.post(url, json=corpo).get_json()["pendentes"]
+        self.assertEqual({p["login"] for p in pend}, {"mf", "pp"})
+        verif = [{"hc_id": self.ids["mf"], "login": "mf", "presente": False},
+                 {"hc_id": self.ids["pp"], "login": "pp", "presente": True}]
+        r = self.client.post(url, json={**corpo, "verificacao": verif, "gravar": True})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        t = HCAttendanceTurno.query.filter_by(setor="TOTAL").one()
+        self.assertEqual((t.escalados, t.presentes, t.faltas, t.he, t.origem), (4, 3, 1, 1, "retroativo"))
+        self.assertEqual(t.attendance, 75.0)
+        out = HCAttendanceTurno.query.filter_by(setor="OUTBOUND").one()
+        self.assertEqual((out.escalados, out.presentes, out.he, out.sinergia), (2, 2, 1, 1))
+        # Gravação do fechamento não é sobrescrita pelo retroativo (só com forcar).
+        t.origem = "automatico"; db.session.commit()
+        d = self.client.post(url, json={**corpo, "verificacao": verif, "gravar": True}).get_json()
+        self.assertTrue(d["mantido"])
+        self.assertEqual(HCAttendanceTurno.query.filter_by(setor="TOTAL").one().origem, "automatico")

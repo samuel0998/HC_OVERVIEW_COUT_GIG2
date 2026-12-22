@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.6.8
+// @version      1.7.0
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -538,6 +538,65 @@
     } catch (e) { hcMsg = `<span class="bad">Verificação: ${esc(e.message)}</span>`; }
     finally { busy = false; mostrarStatus(); }
   }
+  // ===========================================================================
+  // TURNOS PASSADOS (attendance retroativo): para cada dia e turno que
+  // trabalhou pela escala, lê o Time On Task da janela do turno (1 consulta) e
+  // confirma pelo login (Time Details) só quem não apareceu. O HC aplica as
+  // regras (sem batida e sem processo = falta) e grava no controle de HC diário.
+  // ===========================================================================
+  const TURNOS_HC = ['BLUE DAY', 'BLUE NIGHT', 'RED DAY', 'RED NIGHT'];
+  const dataLocal = (s) => { const m = String(s).match(/(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null; };
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  // O CSV do Time On Task não diz a unidade: num turno de 12 h, horas ficam
+  // abaixo de ~13, minutos abaixo de ~800 e segundos acima disso.
+  function fatorHoras(linhas) {
+    const max = Math.max(0, ...linhas.map((p) => p.total || 0));
+    return max > 1000 ? 1 / 3600 : max > 24 ? 1 / 60 : 1;
+  }
+  async function attendanceRetroativo() {
+    if (busy) return;
+    const hoje = new Date();
+    const de = prompt('Turnos passados: data INICIAL (AAAA-MM-DD)', ymd(new Date(hoje.getTime() - 7 * 86400000)));
+    if (!de) return;
+    const ate = prompt('Data FINAL (AAAA-MM-DD)', ymd(new Date(hoje.getTime() - 86400000)));
+    if (!ate) return;
+    const forcar = confirm('Regravar também os turnos que o HC já gravou no fechamento?\n\nOK = regravar tudo · Cancelar = só os que faltam');
+    const dias = [];
+    for (let d = new Date(de + 'T12:00:00'); d <= new Date(ate + 'T12:00:00'); d = new Date(d.getTime() + 86400000)) dias.push(ymd(d));
+    if (!dias.length) { hcMsg = '<span class="bad">Período inválido.</span>'; mostrarStatus(); return; }
+    busy = true;
+    const feitos = []; let pulados = 0;
+    try {
+      for (const dia of dias) {
+        for (const turno of TURNOS_HC) {
+          const rotulo = `${turno} ${dia.slice(8)}/${dia.slice(5, 7)}`;
+          hcMsg = `Turnos passados: ${rotulo} · pedindo a lista ao HC…`; mostrarStatus();
+          const lista = await hcRequest('GET', `/api/fclm/attendance-retroativo/lista?fc=${encodeURIComponent(cfg.hcFc)}&turno=${encodeURIComponent(turno)}&data=${dia}`);
+          if (lista.folga) continue;
+          if (lista.ja_gravado && /^(automatico|manual)$/.test(lista.ja_gravado) && !forcar) { pulados++; continue; }
+          const w = { start: dataLocal(lista.inicio), end: dataLocal(lista.fim) };
+          hcMsg = `Turnos passados: ${rotulo} · lendo o Time On Task ${fHM(w.start)}–${fHM(w.end)}…`; mostrarStatus();
+          const pres = await loadPresent(w);
+          const k = fatorHoras(pres);
+          const tot = pres.map((p) => ({ fclm_id: p.id, nome: p.name, login: p.login || '', horas_tot: Math.round(p.tot * k * 100) / 100, horas_total: Math.round(p.total * k * 100) / 100 }));
+          const base = { fc: cfg.hcFc, turno, data: dia, tot };
+          const { pendentes } = await hcRequest('POST', '/api/fclm/attendance-retroativo', base);
+          const range = { start: isoLocal(w.start), end: isoLocal(w.end) };
+          const res = await pool(pendentes || [], async (c) => {
+            const td = await loadSegments(c.login, range);
+            return { hc_id: c.hc_id, login: c.login, presente: td.segs.some((x) => x.type === 'function' || x.type === 'clock') };
+          }, (d, n) => { hcMsg = `Turnos passados: ${rotulo} · confirmando pelo login quem não apareceu… ${d}/${n}`; mostrarStatus(); });
+          const verificacao = res.map((r, i) => (r && r.error) ? { hc_id: pendentes[i].hc_id, login: pendentes[i].login, presente: false, erro: r.error } : r);
+          const ok = await hcRequest('POST', '/api/fclm/attendance-retroativo', Object.assign({}, base, { verificacao, gravar: true, forcar }));
+          feitos.push(ok.mensagem);
+        }
+      }
+      hcMsg = `<span class="ok">Turnos passados gravados: ${feitos.length}${pulados ? ` · ${pulados} já gravado(s) no fechamento, mantido(s)` : ''}</span>`
+        + (feitos.length ? `<br>${feitos.map(esc).join('<br>')}` : '');
+    } catch (e) {
+      hcMsg = `<span class="bad">Turnos passados: ${esc(e.message)}</span>${feitos.length ? `<br>Já gravados: ${feitos.map(esc).join('<br>')}` : ''}`;
+    } finally { busy = false; mostrarStatus(); }
+  }
   function renderVerif() {
     if (!verif) return;
     const byId = {}; verif.colabs.forEach((c) => { byId[c.hc_id] = c; });
@@ -603,7 +662,8 @@
       <label title="Envia ao HC a cada atualização"><input type="checkbox" id="fps-hcauto"> auto</label>
       <button id="fps-hcsend">Enviar ao HC</button><button id="fps-hckey">Chave HC</button>
       Turno <select id="fps-hcturno"><option value="">auto</option><option>BLUE DAY</option><option>BLUE NIGHT</option><option>RED DAY</option><option>RED NIGHT</option></select>
-      <button id="fps-verif-btn" title="O HC manda os logins do turno e o script consulta cada um no FCLM">Verificar turno (HC)</button></span>
+      <button id="fps-verif-btn" title="O HC manda os logins do turno e o script consulta cada um no FCLM">Verificar turno (HC)</button>
+      <button id="fps-retro-btn" title="Recalcula o attendance de turnos passados no FCLM e grava no controle de HC diário">Turnos passados (HC)</button></span>
     <button id="fps-x">✕ Fechar</button></header>
     <div class="st" id="fps-st">Clique em Atualizar.</div>
     <div class="body"><div class="cols" id="fps-cols"></div><div class="det" id="fps-det"></div></div>`;
@@ -618,6 +678,7 @@
   $('#fps-go').onclick = () => { readCfg(); refresh(); };
   $('#fps-q').oninput = render;
   $('#fps-verif-btn').onclick = () => { readCfg(); P.style.display = 'flex'; verificarTurno(); };
+  $('#fps-retro-btn').onclick = () => { readCfg(); P.style.display = 'flex'; attendanceRetroativo(); };
   ['#fps-wh', '#fps-pres', '#fps-rate', '#fps-ref', '#fps-hcfc', '#fps-hcauto', '#fps-hcturno'].forEach((s) => { $(s).onchange = () => { readCfg(); schedule(); }; });
   $('#fps-hckey').onclick = () => {
     const k = prompt('Chave OPCIONAL da aplicação "fclm-presenca" (só precisa se o HC estiver exigindo chave). Deixe vazio para apagar:', '');

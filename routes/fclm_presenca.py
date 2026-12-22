@@ -16,6 +16,9 @@ from sqlalchemy import select
 
 from models import db, get_current_fc
 from models.fclm_presenca import (
+    CARGOS_AUDITADOS,
+    _casar_por_nome,
+    tokens_nome,
     elegivel_auditoria,
     FCLMDerrubado,
     FCLMPresencaSnapshot,
@@ -312,11 +315,15 @@ def _utc_para_sp(dt):
     return dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("America/Sao_Paulo")).replace(tzinfo=None)
 
 
-def _horarios_turnos():
-    """{turno: (h, m)} da Configuração de Shifts (Usuários) do FC atual."""
+def _horarios_turnos(fc=None):
+    """{turno: (h, m)} da Configuração de Shifts (Usuários) do FC atual (ou do fc pedido)."""
     horarios = {}
     try:
-        configs = HCTurnoConfig.query.all()
+        if fc:
+            configs = db.session.execute(
+                select(HCTurnoConfig), bind_arguments={"bind": db.engines[fc]}).scalars().all()
+        else:
+            configs = HCTurnoConfig.query.all()
     except Exception:  # FC sem a tabela ainda: sem horário, não classifica HE
         db.session.rollback()
         return horarios
@@ -551,6 +558,11 @@ def gravar_attendance_turno(fc, turno, inicio, fim, origem="automatico", por=Non
         f"verificação {_utc_para_sp(verif.coletado_em):%d/%m %H:%M}" if verif else "",
         f"retrato {_utc_para_sp(snap.coletado_em):%d/%m %H:%M}" if snap else "",
     ) if x)
+    return salvar_indicadores_attendance(fc, turno, inicio, fim, ind, origem, fonte, por)
+
+
+def salvar_indicadores_attendance(fc, turno, inicio, fim, ind, origem, fonte, por):
+    """Substitui as linhas (TOTAL + setores) de fc/dia/turno pelos indicadores dados."""
     HCAttendanceTurno.query.filter_by(fc=fc, data_turno=inicio.date(), turno=turno).delete()
     comum = dict(fc=fc, data_turno=inicio.date(), turno=turno, inicio_turno=inicio, fim_turno=fim,
                  origem=origem, fonte_fclm=fonte[:120], gravado_por=(por or "sistema")[:100])
@@ -690,6 +702,219 @@ def iniciar_timer_attendance(app):
     t.start()
     print(f"[ATTENDANCE] timer ligado (a cada {ATTENDANCE_TIMER_MIN} min; parcial a cada 4 h de turno + final no fechamento).")
     return t
+
+
+# ── Attendance retroativo (turnos passados) ─────────────────────────────
+# O banco não guarda histórico do FCLM: o script consulta de novo o FCLM na
+# janela do turno passado (Time On Task de todo mundo + Time Details login a
+# login de quem não apareceu) e o HC aplica as mesmas regras:
+# sem batida e sem processo no turno = falta.
+
+RETRO_MAX_DIAS = 62
+HE_RETRO_MIN_HORAS = 2.0  # de outro turno com >= 2 h de Time On Task na janela = HE
+STATUS_TEMPORARIOS = {"VTO", "Ausência", "Ausencia"}
+ORIGENS_PROTEGIDAS = (ORIGEM_FINAL, "manual")  # gravações do próprio turno: o retroativo não sobrescreve
+
+
+class _ComoEra:
+    """O colaborador como ele estava na data do turno passado (sobrescreve campos)."""
+
+    def __init__(self, colaborador, **campos):
+        self.__dict__["_c"] = colaborador
+        self.__dict__["_campos"] = campos
+
+    def __getattr__(self, nome):
+        campos = self.__dict__["_campos"]
+        return campos[nome] if nome in campos else getattr(self.__dict__["_c"], nome)
+
+
+def roster_na_data(fc, dia):
+    """HC como estava no dia: quem já tinha entrado e ainda não tinha saído.
+    Status temporário de hoje (LS, VTE, VTO, Ausência) não vale para o passado:
+    a pessoa volta a ser OPERACIONAL na área/turno de origem. Férias/Licença
+    valem só se as datas cobrem o dia."""
+    todos = db.session.execute(select(HCGig2), bind_arguments={"bind": db.engines[fc]}).scalars().all()
+    out = []
+    for c in todos:
+        if c.created_at is not None and c.created_at.date() > dia:
+            continue  # entrou depois
+        st, campos = c.status, {"status_agendado": None}
+        if st == "Desligado":
+            if c.data_desligamento is None or c.data_desligamento <= dia:
+                continue
+            campos["status"] = "OPERACIONAL"
+        elif st == "LS":
+            campos.update(status="OPERACIONAL", area=c.ls_area_origem or c.area, turno=c.ls_turno_origem or c.turno)
+        elif st == "VTE":
+            campos.update(status="OPERACIONAL", area=c.vte_area_origem or c.area, turno=c.vte_turno_origem or c.turno)
+        elif st in STATUS_TEMPORARIOS:
+            campos["status"] = "OPERACIONAL"
+        elif st in ("Férias", "Licença") and c.data_inicio_licenca:
+            fim = c.data_fim_licenca
+            if not (c.data_inicio_licenca <= dia and (fim is None or dia <= fim)):
+                campos["status"] = "OPERACIONAL"
+        out.append(_ComoEra(c, **campos))
+    return out
+
+
+def janela_turno_na_data(turno, horarios, dia):
+    """(início, fim) do turno que começou no dia, ou None (sem horário / folga pela escala)."""
+    ini = inicio_turno(turno, (horarios or {}).get(turno))
+    if ini is None:
+        return None
+    inicio = datetime(dia.year, dia.month, dia.day, ini[0], ini[1])
+    if escala_do_dia(inicio) != (turno.split()[0] if turno.split() else ""):
+        return None
+    return inicio, inicio + timedelta(hours=DURACAO_TURNO_H)
+
+
+def _horas(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def calcular_attendance_retroativo(roster, turno, tot, verificacao):
+    """Indicadores do turno passado com as regras do Dashboard.
+    tot: linhas do Time On Task da janela ({fclm_id, nome, login, horas_tot, horas_total}).
+    verificacao: Time Details login a login ({hc_id, presente, erro, fclm_id}).
+    Devolve (indicadores, pendentes) - pendentes = escalados que ninguém viu e
+    ainda não foram consultados pelo login."""
+    turno = turno.strip().upper()
+    por_id = {c.id: c for c in roster}
+    por_login = {(c.login or "").strip().lower(): c for c in roster if (c.login or "").strip()}
+    verificados = {}
+    por_fclm = {}
+    for r in verificacao or []:
+        try:
+            c = por_id.get(int(r.get("hc_id")))
+        except (TypeError, ValueError):
+            c = None
+        if c is None:
+            continue
+        if not r.get("erro"):
+            verificados[c.id] = bool(r.get("presente"))
+        fid = str(r.get("fclm_id") or "").strip()
+        if fid:
+            por_fclm[fid] = c if por_fclm.get(fid, c) is c else None
+
+    candidatos = [(tokens_nome(c.nome_completo), c) for c in roster]
+    horas = {}  # hc_id -> (horas no Time On Task, horas pagas)
+    for p in tot or []:
+        c = por_login.get(str(p.get("login") or "").strip().lower()) or por_fclm.get(str(p.get("fclm_id") or "").strip())
+        if c is None:
+            c = _casar_por_nome(tokens_nome(p.get("nome")), candidatos)
+        if c is None:
+            continue
+        ht, hp = _horas(p.get("horas_tot")), _horas(p.get("horas_total"))
+        antes = horas.get(c.id, (0.0, 0.0))
+        horas[c.id] = (max(antes[0], ht), max(antes[1], hp))
+
+    escalados = [c for c in roster if elegivel_auditoria(c, turno)]
+    overlay, faltas, pendentes = {}, [], []
+    for c in escalados:
+        if c.id in verificados:
+            overlay[c.id] = {"presente": verificados[c.id]}
+            if not verificados[c.id]:
+                faltas.append({"id": c.id, "fonte": "login"})
+        elif horas.get(c.id, (0, 0))[1] > 0:
+            overlay[c.id] = {"presente": True}
+        else:
+            pendentes.append({"hc_id": c.id, "login": (c.login or "").strip()})
+
+    # HE: AA/PIT de outro turno que trabalhou de verdade na janela.
+    lista = []
+    for c in roster:
+        outro = (c.turno or "").strip().upper()
+        if (outro and outro != turno and c.status == "OPERACIONAL"
+                and (c.cargo or "").strip().upper() in CARGOS_AUDITADOS
+                and horas.get(c.id, (0, 0))[0] >= HE_RETRO_MIN_HORAS):
+            lista.append(_ComoEra(c, status="VTE", turno=turno, vte_area_origem=c.area, vte_turno_origem=c.turno))
+        else:
+            lista.append(c)
+    ind = indicadores_presenca(lista, {"por_id": overlay, "faltas": faltas}, turno)
+    return ind, pendentes
+
+
+def _ler_data(valor):
+    try:
+        return datetime.strptime(str(valor or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+@fclm_bp.route("/api/fclm/attendance-retroativo/lista", methods=["GET"])
+def lista_attendance_retroativo():
+    """Para o script: janela do turno passado e os logins escalados naquele dia."""
+    _modo, _quem, erro = _acesso_api_fclm()
+    if erro:
+        return erro
+    fc = (request.args.get("fc") or "").strip().upper()
+    turno = (request.args.get("turno") or "").strip().upper()
+    dia = _ler_data(request.args.get("data"))
+    if fc not in current_app.config["FC_DATABASES"] or fc not in db.engines:
+        return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
+    if turno not in TURNOS_OPERACIONAIS or dia is None:
+        return jsonify({"erro": "Informe turno e data (AAAA-MM-DD)."}), 400
+    janela = janela_turno_na_data(turno, _horarios_turnos(fc), dia)
+    base = {"fc": fc, "turno": turno, "data": dia.isoformat()}
+    if janela is None:
+        return jsonify({**base, "folga": True})
+    inicio, fim = janela
+    if fim > _utc_para_sp(datetime.utcnow()):
+        return jsonify({**base, "folga": True, "motivo": "turno ainda não terminou"})
+    ja = HCAttendanceTurno.query.filter_by(fc=fc, data_turno=dia, turno=turno, setor="TOTAL").first()
+    escalados = [c for c in roster_na_data(fc, dia) if elegivel_auditoria(c, turno)]
+    return jsonify({
+        **base, "folga": False,
+        "inicio": inicio.strftime("%Y-%m-%dT%H:%M"), "fim": fim.strftime("%Y-%m-%dT%H:%M"),
+        "ja_gravado": ja.origem if ja else None,
+        "escalados": len(escalados),
+        "colaboradores": [{"hc_id": c.id, "login": (c.login or "").strip()} for c in escalados if (c.login or "").strip()],
+    })
+
+
+@fclm_bp.route("/api/fclm/attendance-retroativo", methods=["POST"])
+def gravar_attendance_retroativo():
+    """O script manda o Time On Task da janela (tot) e, depois, a consulta login
+    a login dos pendentes (verificacao). Sem 'gravar', só devolve os pendentes."""
+    _modo, quem, erro = _acesso_api_fclm()
+    if erro:
+        return erro
+    data = request.get_json(silent=True) or {}
+    fc = str(data.get("fc") or "").strip().upper()
+    turno = str(data.get("turno") or "").strip().upper()
+    dia = _ler_data(data.get("data"))
+    if fc not in current_app.config["FC_DATABASES"] or fc not in db.engines:
+        return jsonify({"erro": f"FC desconhecida: {fc or '(vazia)'}."}), 400
+    if turno not in TURNOS_OPERACIONAIS or dia is None:
+        return jsonify({"erro": "Informe turno e data (AAAA-MM-DD)."}), 400
+    hoje = _utc_para_sp(datetime.utcnow()).date()
+    if (hoje - dia).days > RETRO_MAX_DIAS:
+        return jsonify({"erro": f"Só dá para recalcular até {RETRO_MAX_DIAS} dias para trás."}), 400
+    janela = janela_turno_na_data(turno, _horarios_turnos(fc), dia)
+    if janela is None:
+        return jsonify({"erro": f"{turno} não trabalhou em {dia:%d/%m} pela escala (ou não tem horário)."}), 409
+    tot, verificacao = data.get("tot") or [], data.get("verificacao") or []
+    if not isinstance(tot, list) or not isinstance(verificacao, list) or len(tot) + len(verificacao) > MAX_PESSOAS_POR_ENVIO * 2:
+        return jsonify({"erro": "Envio inválido."}), 400
+
+    ind, pendentes = calcular_attendance_retroativo(roster_na_data(fc, dia), turno, tot, verificacao)
+    if not data.get("gravar"):
+        return jsonify({"pendentes": pendentes})
+    if not tot and not verificacao:
+        return jsonify({"erro": "Sem dados do FCLM para esse turno."}), 409
+    ja = HCAttendanceTurno.query.filter_by(fc=fc, data_turno=dia, turno=turno, setor="TOTAL").first()
+    if ja is not None and ja.origem in ORIGENS_PROTEGIDAS and not data.get("forcar"):
+        return jsonify({"mensagem": f"{turno} {dia:%d/%m} já gravado no fechamento ({ja.origem}); mantido.", "linhas": 0, "mantido": True})
+    fonte = f"retroativo FCLM ({len(tot)} no Time On Task, {len(verificacao)} pelo login)"
+    n = salvar_indicadores_attendance(fc, turno, *janela, ind, "retroativo", fonte, quem)
+    t = ind["turno_total"]
+    return jsonify({
+        "mensagem": f"{turno} {dia:%d/%m}: {t['presentes']}/{t['escalados']} presentes, {t['faltas']} falta(s), HE {t['he']} - {n} linha(s).",
+        "linhas": n, "attendance": t["attendance"], "faltas": t["faltas"], "a_confirmar": t["a_confirmar"],
+    })
 
 
 def _pode_ver_attendance():
