@@ -39,7 +39,7 @@ class HCAttendanceTurno(db.Model):
     sinergia = db.Column(db.Integer, nullable=False, default=0)        # ls_entrou + he
     vto = db.Column(db.Integer, nullable=False, default=0)
     efetivo = db.Column(db.Integer, nullable=False, default=0)         # no setor ao fechar
-    origem = db.Column(db.String(20), nullable=False, default="automatico")  # automatico | manual
+    origem = db.Column(db.String(20), nullable=False, default="automatico")  # automatico (final, no fechamento) | parcial (a cada 4 h de turno) | manual
     fonte_fclm = db.Column(db.String(120), nullable=True)
     gravado_em = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     gravado_por = db.Column(db.String(100), nullable=True)

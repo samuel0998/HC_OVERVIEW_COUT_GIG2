@@ -178,6 +178,38 @@ class RotaPresencaTest(unittest.TestCase):
         self.assertEqual(d["total"], 3)
         self.assertEqual({l["setor"] for l in d["linhas"]}, {"TOTAL", "INBOUND", "OUTBOUND"})
 
+    def test_parcial_a_cada_4h_e_final_no_fechamento(self):
+        from datetime import datetime as dt
+        from routes.fclm_presenca import gravar_attendance_pendente, _ATTENDANCE_FEITO
+        _ATTENDANCE_FEITO.clear()
+        db.session.add(HCTurnoConfig(turno="BLUE DAY", hora_reset="07:00")); db.session.commit()
+        self._colaborador(nome_completo="A1", login="a1", cargo="Associado", area="INBOUND", turno="BLUE DAY")
+        db.session.add(FCLMVerificacaoTurno(fc="GIG2", turno="BLUE DAY", total=1, coletado_em=dt.utcnow(), resultados_json=json.dumps([
+            {"hc_id": 1, "login": "a1", "presente": True, "setor": "Inbound", "processo": "Stow", "ultimo_fim": "", "no_relogio": True}])))
+        db.session.commit()
+        total = lambda: HCAttendanceTurno.query.filter_by(setor="TOTAL").one_or_none()
+        # 21/12/2026 é dia BLUE. Com 2 h de turno ainda não grava.
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 9, 0)), 0)
+        self.assertIsNone(total())
+        # 4 h de turno: parcial.
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 11, 5)), 1)
+        self.assertEqual(total().origem, "parcial")
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 11, 30)), 0)  # mesmo marco: não regrava
+        r = total(); r.gravado_em = dt(2026, 12, 21, 14, 5); db.session.commit()  # gravado às 11:05 (SP)
+        # 8 h de turno: regrava a parcial (substitui, não duplica).
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 15, 10)), 1)
+        self.assertEqual(HCAttendanceTurno.query.filter_by(setor="TOTAL").count(), 1)
+        # Fechou às 19:00: gravação final.
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 19, 20)), 1)
+        self.assertEqual(total().origem, "automatico")
+        self.assertEqual(gravar_attendance_pendente(dt(2026, 12, 21, 21, 0)), 0)  # final não é regravada
+
+    def test_timer_roda_uma_passada_por_fc_sem_erro(self):
+        from routes.fclm_presenca import _rodar_attendance_todos_fcs, iniciar_timer_attendance
+        _rodar_attendance_todos_fcs(self.client.application)  # sem dados: não grava nem quebra
+        self.assertEqual(HCAttendanceTurno.query.count(), 0)
+        self.assertIsNone(iniciar_timer_attendance(self.client.application))  # desligado em testes
+
     def test_com_retrato_calcula_attendance(self):
         self._colaborador(nome_completo="Joao Pedro da Silva", login="jps", cargo="Associado", area="INBOUND", turno="BLUE DAY")
         self._colaborador(nome_completo="Carlos Lima", login="cl", cargo="PIT", area="INBOUND", turno="BLUE DAY")

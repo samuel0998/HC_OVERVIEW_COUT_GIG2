@@ -578,38 +578,118 @@ def gravar_attendance_turno(fc, turno, inicio, fim, origem="automatico", por=Non
     return len(linhas)
 
 
-_ATTENDANCE_FEITO = {}  # (fc, turno, data) -> momento da última tentativa (evita consultar a cada request)
+_ATTENDANCE_FEITO = {}  # (fc, turno, data, marco) -> True (gravado) ou momento da última tentativa sem dados
+PARCIAL_A_CADA = timedelta(hours=4)
+ORIGEM_FINAL = "automatico"  # gravação do fechamento; "parcial" = parcial do turno em andamento; "manual" = botão
 
 
-def gravar_attendance_turnos_encerrados(agora=None):
-    """Chamado na checagem de virada de turno (a cada página): grava o turno que
-    acabou de fechar, uma vez só, até 12 h depois do fim. Nunca derruba a página."""
+def _marco_parcial(inicio, agora):
+    """Último marco de 4 h já passado no turno (início + 4 h, + 8 h...), ou None."""
+    n = int((agora - inicio) / PARCIAL_A_CADA)
+    return inicio + n * PARCIAL_A_CADA if n >= 1 else None
+
+
+def gravar_attendance_pendente(agora=None):
+    """Grava o attendance que estiver devendo, sem nunca derrubar a página:
+    - turno em andamento: parcial a cada 4 h (regrava as linhas do dia, origem 'parcial');
+    - turno que fechou (até 12 h depois): a gravação final, origem 'automatico'.
+    Chamado pelo timer do servidor (a cada 10 min) e na checagem de virada de turno."""
+    feitos = 0
     try:
         fc = get_current_fc()
         agora = agora or _utc_para_sp(datetime.utcnow())
         horarios = _horarios_turnos()
         for turno in TURNOS_OPERACIONAIS:
-            janela = janela_turno(turno, horarios, agora)
-            if janela is None:
-                continue
-            inicio, fim = janela
-            if agora - fim > timedelta(hours=DURACAO_TURNO_H):
-                continue
-            chave = (fc, turno, inicio.date())
-            ultima = _ATTENDANCE_FEITO.get(chave)
-            if ultima is True or (ultima and agora - ultima < timedelta(minutes=10)):
-                continue
-            ja = HCAttendanceTurno.query.filter_by(fc=fc, data_turno=inicio.date(), turno=turno, setor="TOTAL").first()
-            if ja is not None:
-                _ATTENDANCE_FEITO[chave] = True
-                continue
-            n = gravar_attendance_turno(fc, turno, inicio, fim)
-            _ATTENDANCE_FEITO[chave] = True if n else agora
-            if n:
-                print(f"[ATTENDANCE:{fc}] {turno} {inicio:%d/%m} gravado ({n} linhas).")
+            pendencias = []
+            janela = janela_turno(turno, horarios, agora)  # o último que fechou
+            if janela is not None and agora - janela[1] <= timedelta(hours=DURACAO_TURNO_H):
+                pendencias.append((janela, "final"))
+            janela = janela_turno(turno, horarios, agora, encerrado=False)  # o que está correndo
+            if janela is not None and janela[1] > agora:
+                marco = _marco_parcial(janela[0], agora)
+                if marco is not None:
+                    pendencias.append((janela, marco))
+            for (inicio, fim), marco in pendencias:
+                chave = (fc, turno, inicio.date(), marco)
+                ultima = _ATTENDANCE_FEITO.get(chave)
+                if ultima is True or (ultima and agora - ultima < timedelta(minutes=10)):
+                    continue
+                ja = HCAttendanceTurno.query.filter_by(
+                    fc=fc, data_turno=inicio.date(), turno=turno, setor="TOTAL").first()
+                if ja is not None and (ja.origem == ORIGEM_FINAL or (
+                        marco != "final" and _utc_para_sp(ja.gravado_em) >= marco)):
+                    _ATTENDANCE_FEITO[chave] = True
+                    continue
+                origem = ORIGEM_FINAL if marco == "final" else "parcial"
+                n = gravar_attendance_turno(fc, turno, inicio, fim, origem=origem)
+                _ATTENDANCE_FEITO[chave] = True if n else agora
+                if n:
+                    feitos += 1
+                    print(f"[ATTENDANCE:{fc}] {turno} {inicio:%d/%m} gravado ({origem}, {n} linhas).")
     except Exception as e:  # tabela ainda não criada, banco fora etc.
         db.session.rollback()
         print(f"[ATTENDANCE] não gravou: {e}")
+    return feitos
+
+
+gravar_attendance_turnos_encerrados = gravar_attendance_pendente  # nome antigo (routes/hc.py)
+
+ATTENDANCE_TIMER_MIN = 10
+_ATTENDANCE_LOCK_ID = 774201  # pg advisory lock: um worker/instância grava por vez
+
+
+def _rodar_attendance_todos_fcs(app):
+    """Uma passada do timer: para cada FC, grava o que estiver devendo."""
+    from flask import session
+
+    engine = db.engines.get("GIG2")
+    conn = None
+    try:
+        if engine is not None and engine.dialect.name == "postgresql":
+            conn = engine.connect()
+            from sqlalchemy import text
+            if not conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _ATTENDANCE_LOCK_ID}).scalar():
+                return  # outro worker (ou a instância antiga no deploy) já está gravando
+        for fc in app.config.get("FC_DATABASES", {}) or [app.config.get("DEFAULT_FC", "GIG2")]:
+            with app.test_request_context("/_timer/attendance"):
+                session["fc"] = fc
+                try:
+                    gravar_attendance_pendente()
+                finally:
+                    db.session.remove()
+    finally:
+        if conn is not None:
+            try:
+                from sqlalchemy import text
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ATTENDANCE_LOCK_ID})
+            finally:
+                conn.close()
+
+
+def iniciar_timer_attendance(app):
+    """Timer em segundo plano: a cada 10 min confere e grava o attendance
+    (parcial a cada 4 h de turno + final no fechamento), sem depender de alguém
+    abrir o sistema. Desligado em testes ou com ATTENDANCE_TIMER=0."""
+    import os
+    import threading
+    import time
+
+    if app.config.get("TESTING") or os.environ.get("ATTENDANCE_TIMER", "1") == "0":
+        return None
+
+    def laco():
+        time.sleep(60)  # deixa o boot terminar
+        while True:
+            try:
+                _rodar_attendance_todos_fcs(app)
+            except Exception as e:
+                print(f"[ATTENDANCE] timer falhou: {e}")
+            time.sleep(ATTENDANCE_TIMER_MIN * 60)
+
+    t = threading.Thread(target=laco, name="attendance-timer", daemon=True)
+    t.start()
+    print(f"[ATTENDANCE] timer ligado (a cada {ATTENDANCE_TIMER_MIN} min; parcial a cada 4 h de turno + final no fechamento).")
+    return t
 
 
 def _pode_ver_attendance():

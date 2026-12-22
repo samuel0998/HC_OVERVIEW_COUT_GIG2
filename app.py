@@ -557,6 +557,9 @@ def create_app():
     app.register_blueprint(central_bp)
     app.register_blueprint(learning_bp)
     app.register_blueprint(fclm_bp)
+
+    from routes.fclm_presenca import iniciar_timer_attendance
+    iniciar_timer_attendance(app)
     return app
 
 
