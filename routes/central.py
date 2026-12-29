@@ -34,6 +34,28 @@ from models.operadores import Operadores
 central_bp = Blueprint("central", __name__, url_prefix="/api/central")
 
 
+# Diagnostico do login do Maestro/Assumptions (esperam 3 s): registra no log do
+# Railway toda chamada central que passar de 1,5 s, com o processo que atendeu.
+@central_bp.before_request
+def _marcar_inicio():
+    import time
+    from flask import g
+    g._central_t0 = time.monotonic()
+
+
+@central_bp.after_request
+def _avisar_lento(resp):
+    import os
+    import time
+    from flask import g
+    t0 = getattr(g, "_central_t0", None)
+    if t0 is not None:
+        dt = time.monotonic() - t0
+        if dt > 1.5:
+            print(f"[CENTRAL LENTO] {request.path} {resp.status_code} em {dt:.2f}s (pid {os.getpid()})")
+    return resp
+
+
 # ── Helpers ────────────────────────────────────────────────────────────
 
 

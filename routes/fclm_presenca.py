@@ -727,6 +727,8 @@ def iniciar_timer_attendance(app):
 
     if app.config.get("TESTING") or os.environ.get("ATTENDANCE_TIMER", "1") == "0":
         return None
+    if os.environ.get("HC_TIMER_ADIADO") == "1":
+        return None  # gunicorn com preload: cada worker liga o seu no post_fork (gunicorn.conf.py)
 
     def laco():
         time.sleep(300)  # longe do boot/deploy: primeiro as requisições (login do Maestro) se estabilizam
