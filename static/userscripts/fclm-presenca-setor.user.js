@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.7.0
+// @version      1.7.1
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -680,6 +680,12 @@
   $('#fps-verif-btn').onclick = () => { readCfg(); P.style.display = 'flex'; verificarTurno(); };
   $('#fps-retro-btn').onclick = () => { readCfg(); P.style.display = 'flex'; attendanceRetroativo(); };
   ['#fps-wh', '#fps-pres', '#fps-rate', '#fps-ref', '#fps-hcfc', '#fps-hcauto', '#fps-hcturno'].forEach((s) => { $(s).onchange = () => { readCfg(); schedule(); }; });
+  // Trocar o FC do FCLM leva junto o FC do HC: senao o retrato do GIG2 ia para a base do CNF2.
+  $('#fps-wh').onchange = () => {
+    const w = ($('#fps-wh').value || '').trim().toUpperCase();
+    if (HC_FCS.includes(w)) $('#fps-hcfc').value = w;
+    readCfg(); schedule(); refresh();
+  };
   $('#fps-hckey').onclick = () => {
     const k = prompt('Chave OPCIONAL da aplicação "fclm-presenca" (só precisa se o HC estiver exigindo chave). Deixe vazio para apagar:', '');
     if (k === null) return;
