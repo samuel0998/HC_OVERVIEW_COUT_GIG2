@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FCLM Presença ao vivo por setor (CNF2)
 // @namespace    fclm-presenca-setor
-// @version      1.7.1
+// @version      1.7.2
 // @description  Página única no FCLM: quem está presente agora no FC, separado por setor (Inbound, Outbound, Transfer Out, Transfer In, C-RET), onde cada um está logado, e ao clicar: último processo/função, rate do momento e último item bipado (Activity Details). Envia o retrato ao HC Overview para a auditoria do Tree.
 // @match        https://fclm-portal.amazon.com/*
 // @match        https://*.hcoverviewcout.online/*
@@ -308,6 +308,9 @@
   }, safe(GM_getValue(LS, null)));
   // 1.2.0 apontava para o dominio raiz, que nao existe: corrige config ja salva.
   if (/^https?:\/\/(www\.)?hcoverviewcout\.online\/?$/i.test(cfg.hcUrl || '')) cfg.hcUrl = 'https://software.hcoverviewcout.online';
+  // O HC recebe sempre o mesmo FC que o script le no FCLM (config antiga podia ter GIG2 no FCLM e CNF2 no HC).
+  const fcHcDe = (w) => { w = String(w || '').trim().toUpperCase(); return HC_FCS.includes(w) ? w : null; };
+  if (fcHcDe(cfg.wh)) cfg.hcFc = fcHcDe(cfg.wh);
   function safe(x) { try { return typeof x === 'string' ? JSON.parse(x) : (x || {}); } catch (e) { return {}; } }
   const saveCfg = () => GM_setValue(LS, JSON.stringify(cfg));
 
@@ -697,7 +700,7 @@
 
   function readCfg() {
     cfg.wh = ($('#fps-wh').value || 'CNF2').trim().toUpperCase(); cfg.presMin = +$('#fps-pres').value; cfg.rateMin = +$('#fps-rate').value; cfg.refreshMin = +$('#fps-ref').value;
-    cfg.hcFc = $('#fps-hcfc').value; cfg.hcAuto = $('#fps-hcauto').checked; cfg.hcTurno = $('#fps-hcturno').value; saveCfg();
+    cfg.hcFc = fcHcDe(cfg.wh) || $('#fps-hcfc').value; $('#fps-hcfc').value = cfg.hcFc; cfg.hcAuto = $('#fps-hcauto').checked; cfg.hcTurno = $('#fps-hcturno').value; saveCfg();
   }
   function schedule() { if (timer) clearInterval(timer); if (cfg.refreshMin > 0) timer = setInterval(() => { if (P.style.display === 'flex') refresh(); }, cfg.refreshMin * 60000); }
   const setSt = (h) => { $('#fps-st').innerHTML = h; };
